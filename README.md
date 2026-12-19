@@ -2,35 +2,40 @@
 
 A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp), built with Python + PySide6.
 
-## Features (v1)
-- Paste a URL and download video or audio
-- Choose quality (Best / 1080p / 720p for video, Best for audio)
-- Pick output folder
-- Progress display (%, speed, ETA) and cancel
-- Output file options:
-  - Filename template presets (Title [ID], Title, Title [ID] [date], Channel - Title [ID]) or a custom yt-dlp template
-  - Video container: Auto (MP4), MP4, MKV, WebM
-  - Audio container: M4A, MP3, Opus, FLAC, or keep the best original stream
-  - Audio quality (Best/128/192/320 kbps) and keep-original-file option
-- Settings window for dependency status and managed ffmpeg download/update
-- Remembers last-used settings
-- Auto-detects `ffmpeg` (system PATH or managed app folder); can download a managed macOS copy when needed
+## Features
+
+- **Download queue** – add multiple URLs, download them one by one, remove pending items, clear finished ones. The queue is persisted between runs.
+- **Video or audio** – download video (Best / 1080p / 720p) or extract audio.
+- **Playlists** – optionally download an entire playlist (with an optional item range like `1-10`).
+- **Output file options**
+  - Filename template presets (`Title [ID]`, `Title`, `Title [ID] [date]`, `Channel - Title [ID]`) or a custom yt-dlp template.
+  - Video container: Auto (MP4), MP4, MKV, WebM.
+  - Audio container: M4A, MP3, Opus, FLAC, or keep the best original stream.
+  - Audio quality (Best / 128 / 192 / 320 kbps) and a keep-original-file option.
+  - A hint warns when the selected audio bitrate is higher than the source (re-encoding won't improve quality).
+- **Presets** – built-in presets plus your own saved presets.
+- **History tab** – completed files with Open / Show in Finder actions.
+- **Progress and log** – percent, speed, ETA, playlist item (`item 3/25`), cancel/stop.
+- **Settings window** – dependency status and managed ffmpeg download/update.
+- Remembers last-used settings.
 
 ## Requirements
-- macOS (primary target for v1)
-- Python 3.10+ (tested with 3.14)
+
+- macOS (primary target; the code is mostly portable)
+- Python 3.10+ (tested with 3.12 and 3.14)
 - `ffmpeg`/`ffprobe` for audio extraction and some video merges
   - The app can download a managed copy into `~/Library/Application Support/yt-dlp-gui/bin/`
-- A JavaScript runtime for current YouTube extraction (the app auto-detects `node`, `deno`, `bun`, or `quickjs` on PATH)
+- A JavaScript runtime for current YouTube extraction (`node`, `deno`, `bun` or `quickjs` on PATH – auto-detected)
 
-## Setup (dev)
+## Development setup
 
 ```bash
+git clone <repo-url> yt-dlp-gui
 cd yt-dlp-gui
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -U pip
-pip install -e .
+pip install -e ".[dev]"
 ```
 
 ## Run
@@ -41,22 +46,67 @@ python -m yt_dlp_gui
 yt-dlp-gui
 ```
 
-## Notes
-- `yt-dlp` is used as a Python library dependency (pinned via your environment / lock practice as needed).
-- Managed binaries live in: `~/Library/Application Support/yt-dlp-gui/bin/`
-- If macOS quarantines a downloaded binary, the app attempts to remove the `com.apple.quarantine` attribute and verifies with `ffmpeg -version`.
+## Tests and lint
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py' -v
+ruff check src tests scripts
+```
+
+## Build the macOS app
+
+```bash
+./scripts/build_macos.sh          # -> dist/yt-dlp-gui.app (ad-hoc signed)
+MAKE_DMG=1 ./scripts/build_macos.sh  # also creates dist/yt-dlp-gui.dmg
+```
+
+The icon is generated from `assets/icon-1024.png` (redraw with
+`QT_QPA_PLATFORM=offscreen python scripts/make_icon.py`) and converted to
+`assets/icon.icns` by `scripts/make_icns.sh`.
+
+> Distribution to other machines needs proper codesigning/notarization; the build
+> script only does an ad-hoc signature for local use.
+
+## Data locations
+
+- App data: `~/Library/Application Support/yt-dlp-gui/`
+  - `queue.json` – pending/finished queue items
+  - `history.json` – completed downloads
+  - `presets.json` – user presets
+  - `bin/` – managed `ffmpeg`/`ffprobe`
+- Settings: stored via Qt `QSettings`.
 
 ## Project layout
 
 ```text
 src/yt_dlp_gui/
-  app.py            # app bootstrap
-  ui/main_window.py # Qt UI
+  app.py                 # QApplication bootstrap
+  ui/
+    main_window.py       # main window: queue, options, history
+    settings_dialog.py   # dependency settings / ffmpeg install
+    probe.py             # source-audio bitrate probe
+    ffmpeg_install.py    # ffmpeg install worker
   core/
-    downloader.py   # yt-dlp worker + options
-    binaries.py     # ffmpeg detection/download (macOS)
-    settings.py     # QSettings helpers
+    options.py           # yt-dlp option building
+    downloader.py        # download worker (Qt signals)
+    queue.py             # queue model + persistence
+    history.py           # history store
+    presets.py           # preset store
+    settings.py          # QSettings helpers
+    binaries.py          # ffmpeg detection/install
+    paths.py             # app data paths
+packaging/               # PyInstaller entry point + spec
+scripts/                 # icon and macOS build scripts
+tests/                   # unittest suite
 ```
 
+## Troubleshooting
+
+- **`CERTIFICATE_VERIFY_FAILED`** – the app uses `certifi`'s CA bundle (and sets `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE`). Make sure `certifi` is installed (`pip install -e .`).
+- **YouTube 403 / missing formats** – install a JavaScript runtime (Node is auto-detected) and keep `yt-dlp` up to date.
+- **Audio downloads do nothing** – ffmpeg is required. Open **Settings...** and install the managed copy.
+- **`ffmpeg` quarantined by macOS** – the app removes the quarantine attribute on install; if it still fails, run `xattr -dr com.apple.quarantine ~/Library/Application\ Support/yt-dlp-gui/bin/ffmpeg`.
+
 ## License
-TBD (pick one before distribution; also review ffmpeg/yt-dlp licensing if bundling).
+
+MIT – see [LICENSE](LICENSE).

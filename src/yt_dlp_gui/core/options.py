@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
 import shutil
 import ssl
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 DEFAULT_FILENAME_TEMPLATE = "%(title).200s [%(id)s].%(ext)s"
 
@@ -33,6 +36,8 @@ class DownloadRequest:
     container: str = "auto"  # video: auto|mp4|mkv|webm ; audio: m4a|mp3|opus|flac|best
     audio_quality: str = "Best"  # "Best" | "128" | "192" | "320" (kbps)
     keep_original: bool = False  # audio mode: keep the original downloaded file
+    playlist: bool = False  # download the whole playlist instead of one item
+    playlist_items: str | None = None  # yt-dlp playlist range, e.g. "1-10"
 
 
 def build_outtmpl(req: DownloadRequest) -> str:
@@ -97,11 +102,49 @@ def _detect_js_runtimes() -> dict[str, dict[str, Any]]:
     return {}
 
 
+def base_network_options() -> dict[str, Any]:
+    """SSL/JS-runtime options shared by downloads and lightweight metadata probes."""
+    opts: dict[str, Any] = {}
+    cafile = _default_ca_bundle()
+    if cafile:
+        # Internal marker consumed by workers to set SSL env vars for this process.
+        opts["_ca_bundle"] = cafile
+
+    runtimes = _detect_js_runtimes()
+    if runtimes:
+        opts["js_runtimes"] = runtimes
+        # Allow yt-dlp to fetch the EJS challenge solver script when needed.
+        opts["remote_components"] = ["ejs:github"]
+    return opts
+
+
+@contextmanager
+def ssl_cert_env(opts: dict[str, Any]) -> Iterator[None]:
+    """Expose the chosen CA bundle through the env vars Python SSL stacks read."""
+    cafile = opts.get("_ca_bundle")
+    if not isinstance(cafile, str):
+        yield
+        return
+    old: dict[str, str | None] = {}
+    try:
+        for key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            old[key] = os.environ.get(key)
+            os.environ[key] = cafile
+        yield
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def build_ydl_options(
     req: DownloadRequest,
     *,
     progress_hook: Callable[[dict[str, Any]], None] | None = None,
     log_hook: Callable[[str], None] | None = None,
+    file_hook: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     out_dir = Path(req.output_dir).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -141,7 +184,7 @@ def build_ydl_options(
     opts: dict[str, Any] = {
         "outtmpl": {"default": outtmpl},
         "format": fmt,
-        "noplaylist": True,  # v1 scope: single item
+        "noplaylist": not req.playlist,
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -154,19 +197,12 @@ def build_ydl_options(
     if req.mode == "audio" and req.keep_original and postprocessors:
         opts["keepvideo"] = True
 
-    # Fix common macOS Python SSL CA issues (CERTIFICATE_VERIFY_FAILED).
-    cafile = _default_ca_bundle()
-    if cafile:
-        # Internal marker consumed by the worker to set SSL env vars for this process.
-        opts["_ca_bundle"] = cafile
+    # SSL CA bundle + JS runtime (needed by current YouTube extraction).
+    opts.update(base_network_options())
 
-    # YouTube now needs a JS runtime + downloadable EJS challenge solver to avoid
-    # missing formats and 403s. Enable only runtimes that are actually installed.
-    runtimes = _detect_js_runtimes()
-    if runtimes:
-        opts["js_runtimes"] = runtimes
-        # Allow yt-dlp to fetch the challenge solver script when needed.
-        opts["remote_components"] = ["ejs:github"]
+    if req.playlist and (req.playlist_items or "").strip():
+        opts["playlist_items"] = req.playlist_items.strip()
+
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]
     if postprocessors:
@@ -175,6 +211,8 @@ def build_ydl_options(
         opts["merge_output_format"] = merge_output_format
     if req.ffmpeg_location:
         opts["ffmpeg_location"] = req.ffmpeg_location
+    if file_hook is not None:
+        opts["post_hooks"] = [file_hook]
     if log_hook is not None:
         opts["logger"] = _YdlLogger(log_hook)
     return opts

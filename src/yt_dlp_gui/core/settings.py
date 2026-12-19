@@ -22,6 +22,7 @@ class AppSettings:
     audio_container: str = "m4a"
     audio_quality: str = "Best"
     keep_original: bool = False
+    last_preset: str = ""
 
 
 def _default_download_dir() -> str:
@@ -46,6 +47,7 @@ def load_settings() -> AppSettings:
         audio_container=s.value("audio_container", "m4a", type=str) or "m4a",
         audio_quality=s.value("audio_quality", "Best", type=str) or "Best",
         keep_original=s.value("keep_original", False, type=bool),
+        last_preset=s.value("last_preset", "", type=str) or "",
     )
 
 
@@ -60,3 +62,4 @@ def save_settings(settings: AppSettings) -> None:
     s.setValue("audio_container", settings.audio_container)
     s.setValue("audio_quality", settings.audio_quality)
     s.setValue("keep_original", settings.keep_original)
+    s.setValue("last_preset", settings.last_preset)

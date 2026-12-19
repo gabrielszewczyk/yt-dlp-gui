@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import os
 from typing import Any
 
+import yt_dlp
 from PySide6.QtCore import QObject, Signal, Slot
 
-import yt_dlp
-
-from .options import DownloadRequest, build_ydl_options
+from .options import DownloadRequest, build_ydl_options, ssl_cert_env
 
 
 class DownloadCancelled(Exception):
@@ -28,6 +26,7 @@ class DownloadWorker(QObject):
     log = Signal(str)
     finished = Signal(dict)  # {status: "success"/"cancelled"/"error", ...}
     started = Signal(str)
+    file_saved = Signal(str)  # final path of each saved file (playlists: one per item)
 
     def __init__(self, request: DownloadRequest) -> None:
         super().__init__()
@@ -40,6 +39,9 @@ class DownloadWorker(QObject):
 
     def _emit_log(self, message: str) -> None:
         self.log.emit(message)
+
+    def _file_hook(self, filename: str) -> None:
+        self.file_saved.emit(str(filename))
 
     def _progress_hook(self, d: dict[str, Any]) -> None:
         if self._cancelled:
@@ -63,6 +65,8 @@ class DownloadWorker(QObject):
             "total_bytes": total,
             "speed": _safe_float(d.get("speed")),
             "eta": _safe_float(d.get("eta")),
+            "playlist_index": info.get("playlist_index"),
+            "n_entries": info.get("n_entries") or info.get("playlist_count"),
         }
 
         # Human-friendly status line
@@ -72,7 +76,10 @@ class DownloadWorker(QObject):
             eta = payload["eta"]
             speed_s = f"{speed / 1024 / 1024:,.2f} MB/s" if speed else "-"
             eta_s = f"{int(eta)}s" if eta else "-"
-            self.log.emit(f"Downloading {pct} at {speed_s}, ETA {eta_s}")
+            item_s = ""
+            if payload["playlist_index"] and payload["n_entries"]:
+                item_s = f" [item {payload['playlist_index']}/{payload['n_entries']}]"
+            self.log.emit(f"Downloading{item_s} {pct} at {speed_s}, ETA {eta_s}")
         elif status == "finished":
             self.log.emit("Download finished. Processing...")
 
@@ -86,21 +93,19 @@ class DownloadWorker(QObject):
             self.finished.emit({"status": "error", "error": "URL is empty."})
             return
 
-        old_env = {}
         try:
-            opts = build_ydl_options(req, progress_hook=self._progress_hook, log_hook=self._emit_log)
-
-            # Ensure SSL CA bundle is visible to Python/requests stacks used by yt-dlp on macOS.
-            cafile = opts.pop("_ca_bundle", None) or opts.get("cacerts")
-            if cafile and isinstance(cafile, str):
-                for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
-                    old_env[k] = os.environ.get(k)
-                    os.environ[k] = cafile
+            opts = build_ydl_options(
+                req,
+                progress_hook=self._progress_hook,
+                log_hook=self._emit_log,
+                file_hook=self._file_hook,
+            )
 
             self.started.emit(url)
             self.log.emit(f"Starting: {url}")
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
+            with ssl_cert_env(opts):
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.download([url])
             if self._cancelled:
                 # Should normally be raised from hook, but guard anyway.
                 self.finished.emit({"status": "cancelled", "error": "Download cancelled by user."})
@@ -119,9 +124,3 @@ class DownloadWorker(QObject):
             msg = f"{type(e).__name__}: {e}"
             self.log.emit(f"Error: {msg}")
             self.finished.emit({"status": "error", "error": msg})
-        finally:
-            for k, v in old_env.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v

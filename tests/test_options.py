@@ -143,6 +143,29 @@ class TestBuildYdlOptions(unittest.TestCase):
             logger.debug("ignored")
             self.assertEqual(messages, ["Warning: w", "Error: e"])
 
+    def test_file_hook_wired_as_post_hook(self):
+        with tempfile.TemporaryDirectory() as td:
+            saved: list[str] = []
+            opts = build_ydl_options(self._req(td), file_hook=saved.append)
+            opts["post_hooks"][0]("/tmp/file.mp4")
+            self.assertEqual(saved, ["/tmp/file.mp4"])
+
+    # -------------------------------------------------------------- playlists
+    def test_playlist_disables_noplaylist(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, playlist=True))
+            self.assertFalse(opts["noplaylist"])
+
+    def test_playlist_items_range(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, playlist=True, playlist_items=" 1-10 "))
+            self.assertEqual(opts["playlist_items"], "1-10")
+
+    def test_playlist_items_ignored_without_playlist(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, playlist_items="1-10"))
+            self.assertNotIn("playlist_items", opts)
+
 
 if __name__ == "__main__":
     unittest.main()

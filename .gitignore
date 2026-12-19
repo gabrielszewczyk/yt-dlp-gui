@@ -9,14 +9,19 @@ venv/
 .env
 
 # PyInstaller
-*.spec
+# (packaging/yt-dlp-gui.spec is tracked on purpose)
 
 # macOS
 .DS_Store
 
-# IDE
+# IDE / tooling
 .vscode/
 .idea/
+.ruff_cache/
+.pytest_cache/
+
+# Generated icon (build from assets/icon-1024.png)
+assets/icon.icns
 
 # App runtime
 *.log

@@ -10,12 +10,22 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
+from .paths import APP_DIR_NAME, app_support_dir
 
-APP_DIR_NAME = "yt-dlp-gui"
+__all__ = [
+    "APP_DIR_NAME",
+    "BinaryStatus",
+    "app_support_dir",
+    "ensure_managed_ffmpeg",
+    "ffmpeg_required_for_request",
+    "find_ffmpeg",
+    "managed_bin_dir",
+    "verify_ffmpeg",
+]
 
 
 @dataclass
@@ -24,14 +34,6 @@ class BinaryStatus:
     ffprobe_path: str | None
     source: str  # "managed" | "system" | "missing"
     managed_dir: str
-
-
-def app_support_dir() -> Path:
-    # macOS-first path; still sensible on other Unix-like systems as fallback.
-    home = Path.home()
-    if platform.system() == "Darwin":
-        return home / "Library" / "Application Support" / APP_DIR_NAME
-    return home / f".{APP_DIR_NAME}"
 
 
 def managed_bin_dir() -> Path:
