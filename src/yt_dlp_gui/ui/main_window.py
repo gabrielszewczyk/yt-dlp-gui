@@ -3,7 +3,7 @@ from __future__ import annotations
 import platform
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import Qt, QThread, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -21,23 +21,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..core.binaries import ensure_managed_ffmpeg, ffmpeg_required_for_request, find_ffmpeg
+from ..core.binaries import ffmpeg_required_for_request, find_ffmpeg
 from ..core.downloader import DownloadRequest, DownloadWorker
 from ..core.settings import AppSettings, load_settings, save_settings
-
-
-class FfmpegInstallWorker(QObject):
-    log = Signal(str)
-    progress = Signal(int, int)  # read, total (-1 if unknown)
-    finished = Signal(object, object)  # status, error
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            status = ensure_managed_ffmpeg(log_cb=self.log.emit)
-            self.finished.emit(status, None)
-        except Exception as e:
-            self.finished.emit(None, e)
+from .ffmpeg_install import FfmpegInstallWorker
+from .settings_dialog import SettingsDialog
 
 
 class MainWindow(QMainWindow):
@@ -107,10 +95,13 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(False)
         self.open_folder_btn = QPushButton("Open Folder")
         self.open_folder_btn.clicked.connect(self._open_output_folder)
+        self.settings_btn = QPushButton("Settings...")
+        self.settings_btn.clicked.connect(self._open_settings)
         btn_row.addWidget(self.download_btn)
         btn_row.addWidget(self.cancel_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(self.open_folder_btn)
+        btn_row.addWidget(self.settings_btn)
         root.addLayout(btn_row)
 
         # Progress
@@ -187,6 +178,12 @@ class MainWindow(QMainWindow):
         p.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.resolve())))
 
+    @Slot()
+    def _open_settings(self) -> None:
+        dialog = SettingsDialog(self)
+        dialog.exec()
+        self._refresh_ffmpeg_status()
+
     def _append_log(self, text: str) -> None:
         text = (text or "").strip()
         if not text:
@@ -194,7 +191,16 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(text)
 
     def _set_busy(self, busy: bool) -> None:
-        for w in [self.url_edit, self.mode_combo, self.quality_combo, self.dir_edit, self.browse_btn, self.download_btn, self.open_folder_btn]:
+        for w in [
+            self.url_edit,
+            self.mode_combo,
+            self.quality_combo,
+            self.dir_edit,
+            self.browse_btn,
+            self.download_btn,
+            self.open_folder_btn,
+            self.settings_btn,
+        ]:
             w.setDisabled(busy)
         self.cancel_btn.setEnabled(busy)
 
@@ -203,7 +209,10 @@ class MainWindow(QMainWindow):
         if status.ffmpeg_path:
             self.ffmpeg_label.setText(f"ffmpeg: found ({status.source}) — {status.ffmpeg_path}")
         else:
-            self.ffmpeg_label.setText(f"ffmpeg: not found (will be required for audio). Managed dir: {status.managed_dir}")
+            self.ffmpeg_label.setText(
+                f"ffmpeg: not found (required for audio). Manage it in Settings... "
+                f"Managed dir: {status.managed_dir}"
+            )
 
     def _current_request(self) -> DownloadRequest:
         return DownloadRequest(
@@ -284,6 +293,7 @@ class MainWindow(QMainWindow):
         self._ffmpeg_worker.moveToThread(self._ffmpeg_thread)
         self._ffmpeg_thread.started.connect(self._ffmpeg_worker.run)
         self._ffmpeg_worker.log.connect(self._append_log)
+        self._ffmpeg_worker.progress.connect(self._on_ffmpeg_install_progress)
 
         def on_done(status: object, error: object) -> None:
             # cleanup install thread
@@ -314,6 +324,14 @@ class MainWindow(QMainWindow):
 
         self._ffmpeg_worker.finished.connect(on_done)
         self._ffmpeg_thread.start()
+
+    @Slot(int, int)
+    def _on_ffmpeg_install_progress(self, read: int, total: int) -> None:
+        if total > 0:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(int(min(100, read * 100 / total)))
+        else:
+            self.progress_bar.setRange(0, 0)
 
     def _start_download(self, req: DownloadRequest) -> None:
         if self._thread is not None:
@@ -404,7 +422,16 @@ class MainWindow(QMainWindow):
         self._thread = None
         # Ensure UI state is consistent
         self.cancel_btn.setEnabled(False)
-        for w in [self.url_edit, self.mode_combo, self.quality_combo, self.dir_edit, self.browse_btn, self.download_btn, self.open_folder_btn]:
+        for w in [
+            self.url_edit,
+            self.mode_combo,
+            self.quality_combo,
+            self.dir_edit,
+            self.browse_btn,
+            self.download_btn,
+            self.open_folder_btn,
+            self.settings_btn,
+        ]:
             w.setDisabled(False)
         self._refresh_ffmpeg_status()
 

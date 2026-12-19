@@ -7,6 +7,7 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 - Choose quality (Best / 1080p / 720p for video, Best for audio)
 - Pick output folder
 - Progress display (%, speed, ETA) and cancel
+- Settings window for dependency status and managed ffmpeg download/update
 - Remembers last-used settings
 - Auto-detects `ffmpeg` (system PATH or managed app folder); can download a managed macOS copy when needed
 

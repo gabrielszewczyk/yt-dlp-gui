@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import ssl
 import stat
 import subprocess
 import tarfile
@@ -104,9 +105,39 @@ def _chmod_x(path: Path) -> None:
     path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def _ssl_context_for_downloads() -> ssl.SSLContext:
+    # Prefer certifi bundle (fixes macOS python.org builds missing CA config).
+    try:
+        import certifi  # type: ignore
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            return ssl.create_default_context(cafile=cafile)
+    except Exception:
+        pass
+
+    # Fall back to common system CA locations.
+    for candidate in (
+        "/etc/ssl/cert.pem",
+        "/private/etc/ssl/cert.pem",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+        "/usr/local/etc/openssl@3/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+    ):
+        p = Path(candidate)
+        if p.is_file():
+            try:
+                return ssl.create_default_context(cafile=str(p))
+            except Exception:
+                pass
+
+    return ssl.create_default_context()
+
+
 def _download_file(url: str, dest: Path, progress_cb: Callable[[int, int | None], None] | None = None) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "yt-dlp-gui/0.1"})
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 (user-approved managed download source)
+    context = _ssl_context_for_downloads()
+    with urllib.request.urlopen(req, timeout=60, context=context) as resp:  # noqa: S310 (user-approved managed download source)
         total = resp.headers.get("Content-Length")
         total_i = int(total) if total and total.isdigit() else None
         read = 0
