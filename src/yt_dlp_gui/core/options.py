@@ -12,15 +12,32 @@ from typing import Any
 DEFAULT_FILENAME_TEMPLATE = "%(title).200s [%(id)s].%(ext)s"
 
 # Preset output filename templates shown in the UI.
+# Entries containing "/" sort downloads into subfolders (yt-dlp creates them).
 FILENAME_PRESETS: dict[str, str] = {
     "Title [ID]": DEFAULT_FILENAME_TEMPLATE,
     "Title": "%(title).200s.%(ext)s",
     "Title [ID] [date]": "%(title).200s [%(id)s] [%(upload_date)s].%(ext)s",
     "Channel - Title [ID]": "%(channel,uploader).100s - %(title).200s [%(id)s].%(ext)s",
+    "Channel / Title [ID]": "%(channel,uploader).100s/%(title).200s [%(id)s].%(ext)s",
+    "Date / Title [ID]": "%(upload_date>%Y-%m-%d)s/%(title).200s [%(id)s].%(ext)s",
+    "Playlist / Title [ID]": (
+        "%(playlist_title,playlist_id,channel).100s/"
+        "%(playlist_index&{} - |)s%(title).200s [%(id)s].%(ext)s"
+    ),
 }
 
 VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm")
-AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "best")
+VIDEO_QUALITIES = ("Best", "2160p", "1440p", "1080p", "720p", "480p", "360p")
+VIDEO_CODECS = ("auto", "h264", "h265", "vp9", "av1")
+# Regexes matched against yt-dlp's vcodec field.
+VIDEO_CODEC_FILTERS: dict[str, str] = {
+    "h264": r"^(avc1|h264)",
+    "h265": r"^(hvc1|hev1|h265|hevc)",
+    "vp9": r"^(vp0?9)",
+    "av1": r"^av01",
+}
+
+AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "wav", "best")
 AUDIO_QUALITIES = ("Best", "128", "192", "320")
 
 
@@ -38,6 +55,23 @@ class DownloadRequest:
     keep_original: bool = False  # audio mode: keep the original downloaded file
     playlist: bool = False  # download the whole playlist instead of one item
     playlist_items: str | None = None  # yt-dlp playlist range, e.g. "1-10"
+    video_codec: str = "auto"  # auto|h264|h265|vp9|av1
+    embed_metadata: bool = False  # embed title/artist/etc. into the file (needs ffmpeg)
+
+
+def video_format_selector(quality: str, codec: str) -> str:
+    """Build a yt-dlp format selector from a height cap and a codec preference."""
+    filters = ""
+    q = (quality or "Best").strip().lower()
+    if q.endswith("p") and q[:-1].isdigit():
+        filters += f"[height<={int(q[:-1])}]"
+    pattern = VIDEO_CODEC_FILTERS.get((codec or "auto").strip().lower())
+    if pattern:
+        filters += f"[vcodec~='{pattern}']"
+    if not filters:
+        return "bv*+ba/b"
+    # Prefer the requested height/codec, then fall back to any best stream.
+    return f"bv*{filters}+ba/b{filters}/bv*+ba/b"
 
 
 def build_outtmpl(req: DownloadRequest) -> str:
@@ -169,13 +203,7 @@ def build_ydl_options(
                 }
             )
     else:
-        q = (req.quality or "Best").strip().lower()
-        if q == "1080p":
-            fmt = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
-        elif q == "720p":
-            fmt = "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b"
-        else:
-            fmt = "bv*+ba/b"
+        fmt = video_format_selector(req.quality, req.video_codec)
         container = (req.container or "auto").strip().lower()
         if container not in VIDEO_CONTAINERS:
             container = "auto"
@@ -194,7 +222,12 @@ def build_ydl_options(
         "socket_timeout": 30,
     }
 
-    if req.mode == "audio" and req.keep_original and postprocessors:
+    if req.embed_metadata:
+        # Works for both audio and video (runs after any extraction/merge).
+        postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": True})
+
+    has_extract_audio = any(pp.get("key") == "FFmpegExtractAudio" for pp in postprocessors)
+    if req.mode == "audio" and req.keep_original and has_extract_audio:
         opts["keepvideo"] = True
 
     # SSL CA bundle + JS runtime (needed by current YouTube extraction).

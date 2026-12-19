@@ -5,13 +5,17 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 ## Features
 
 - **Download queue** – add multiple URLs, download them one by one, remove pending items, clear finished ones. The queue is persisted between runs.
-- **Video or audio** – download video (Best / 1080p / 720p) or extract audio.
+- **Video or audio** – download video or extract audio.
 - **Playlists** – optionally download an entire playlist (with an optional item range like `1-10`).
 - **Output file options**
+  - Video quality: Best / 2160p / 1440p / 1080p / 720p / 480p / 360p.
+  - Video codec preference: Auto, H.264, H.265 (HEVC), VP9, AV1 (with automatic fallback).
   - Filename template presets (`Title [ID]`, `Title`, `Title [ID] [date]`, `Channel - Title [ID]`) or a custom yt-dlp template.
+  - Folder-sorting filename presets: `Channel / Title [ID]`, `Date / Title [ID]`, `Playlist / Title [ID]`.
   - Video container: Auto (MP4), MP4, MKV, WebM.
-  - Audio container: M4A, MP3, Opus, FLAC, or keep the best original stream.
+  - Audio container: M4A, MP3, Opus, FLAC, WAV, or keep the best original stream.
   - Audio quality (Best / 128 / 192 / 320 kbps) and a keep-original-file option.
+  - **Embed metadata** – writes title, artist, date, description and chapters into the file (requires ffmpeg).
   - A hint warns when the selected audio bitrate is higher than the source (re-encoding won't improve quality).
 - **Presets** – built-in presets plus your own saved presets.
 - **History tab** – completed files with Open / Show in Finder actions.

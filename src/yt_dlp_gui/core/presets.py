@@ -14,6 +14,12 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "video_container": "mp4",
         "filename_preset": "Title [ID]",
     },
+    "Video 1080p (H.264)": {
+        "mode": "video",
+        "quality": "1080p",
+        "video_codec": "h264",
+        "video_container": "mp4",
+    },
     "Audio (M4A best)": {
         "mode": "audio",
         "audio_container": "m4a",
@@ -23,6 +29,11 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "mode": "audio",
         "audio_container": "mp3",
         "audio_quality": "320",
+    },
+    "Audio (WAV)": {
+        "mode": "audio",
+        "audio_container": "wav",
+        "audio_quality": "Best",
     },
 }
 

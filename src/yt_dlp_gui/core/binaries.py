@@ -265,7 +265,7 @@ def ensure_managed_ffmpeg(
     raise RuntimeError(f"Could not install ffmpeg automatically. Last error: {last_err}")
 
 
-def ffmpeg_required_for_request(mode: str) -> bool:
-    # Audio extraction requires ffmpeg. Some video merges also benefit/require it,
-    # but we only hard-require for audio in v1 to keep simple downloads working.
-    return mode == "audio"
+def ffmpeg_required_for_request(mode: str, embed_metadata: bool = False) -> bool:
+    # Audio extraction and metadata embedding require ffmpeg. Some video merges
+    # also benefit/require it, but we only hard-require it for these cases.
+    return mode == "audio" or embed_metadata

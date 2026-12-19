@@ -38,7 +38,9 @@ from ..core.options import (
     AUDIO_CONTAINERS,
     DEFAULT_FILENAME_TEMPLATE,
     FILENAME_PRESETS,
+    VIDEO_CODECS,
     VIDEO_CONTAINERS,
+    VIDEO_QUALITIES,
 )
 from ..core.presets import PresetStore
 from ..core.queue import (
@@ -182,6 +184,20 @@ class MainWindow(QMainWindow):
         self.container_combo.currentIndexChanged.connect(self._on_container_changed)
         out_grid.addWidget(self.container_combo, 1, 1)
 
+        self.video_codec_label = QLabel("Video codec:")
+        out_grid.addWidget(self.video_codec_label, 1, 2)
+        self.video_codec_combo = QComboBox()
+        codec_labels = {
+            "auto": "Auto",
+            "h264": "H.264",
+            "h265": "H.265 (HEVC)",
+            "vp9": "VP9",
+            "av1": "AV1",
+        }
+        for value in VIDEO_CODECS:
+            self.video_codec_combo.addItem(codec_labels.get(value, value.upper()), value)
+        out_grid.addWidget(self.video_codec_combo, 1, 3)
+
         self.audio_quality_label = QLabel("Audio quality:")
         out_grid.addWidget(self.audio_quality_label, 1, 2)
         self.audio_quality_combo = QComboBox()
@@ -201,7 +217,13 @@ class MainWindow(QMainWindow):
         self.audio_hint_label = QLabel("")
         self.audio_hint_label.setWordWrap(True)
         self.audio_hint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        out_grid.addWidget(self.audio_hint_label, 2, 0, 1, 5)
+        out_grid.addWidget(self.audio_hint_label, 2, 0, 1, 4)
+
+        self.embed_metadata_check = QCheckBox("Embed metadata")
+        self.embed_metadata_check.setToolTip(
+            "Embed title, artist, description and chapters into the downloaded file (requires ffmpeg)."
+        )
+        out_grid.addWidget(self.embed_metadata_check, 2, 4)
 
         layout.addWidget(output_group)
 
@@ -368,6 +390,10 @@ class MainWindow(QMainWindow):
         if qidx2 >= 0:
             self.audio_quality_combo.setCurrentIndex(qidx2)
         self.keep_original_check.setChecked(bool(self._settings.keep_original))
+        cidx = self.video_codec_combo.findData(self._settings.video_codec)
+        if cidx >= 0:
+            self.video_codec_combo.setCurrentIndex(cidx)
+        self.embed_metadata_check.setChecked(bool(self._settings.embed_metadata))
         self._update_audio_widgets()
 
     def _save_settings_from_ui(self) -> None:
@@ -381,6 +407,8 @@ class MainWindow(QMainWindow):
             audio_container=self._container_choices.get("audio", "m4a"),
             audio_quality=str(self.audio_quality_combo.currentData() or "Best"),
             keep_original=self.keep_original_check.isChecked(),
+            video_codec=str(self.video_codec_combo.currentData() or "auto"),
+            embed_metadata=self.embed_metadata_check.isChecked(),
             last_preset=self.preset_combo.currentText() or "",
         )
         save_settings(self._settings)
@@ -394,7 +422,7 @@ class MainWindow(QMainWindow):
         if mode == "audio":
             self.quality_combo.addItems(["Best"])
         else:
-            self.quality_combo.addItems(["Best", "1080p", "720p"])
+            self.quality_combo.addItems(list(VIDEO_QUALITIES))
         idx = self.quality_combo.findText(current)
         if idx >= 0:
             self.quality_combo.setCurrentIndex(idx)
@@ -411,6 +439,7 @@ class MainWindow(QMainWindow):
                 "mp3": "MP3",
                 "opus": "Opus",
                 "flac": "FLAC",
+                "wav": "WAV",
                 "best": "Keep best (no conversion)",
             }
             for value in AUDIO_CONTAINERS:
@@ -455,6 +484,8 @@ class MainWindow(QMainWindow):
         self.audio_quality_label.setVisible(is_audio)
         self.audio_quality_combo.setVisible(is_audio)
         self.keep_original_check.setVisible(is_audio)
+        self.video_codec_label.setVisible(not is_audio)
+        self.video_codec_combo.setVisible(not is_audio)
         self.audio_quality_combo.setEnabled(is_audio and codec not in {"best", "flac"})
         self.keep_original_check.setEnabled(is_audio and codec != "best")
         self._update_audio_hint()
@@ -612,6 +643,8 @@ class MainWindow(QMainWindow):
             "audio_container": self._container_choices.get("audio", "m4a"),
             "audio_quality": str(self.audio_quality_combo.currentData() or "Best"),
             "keep_original": self.keep_original_check.isChecked(),
+            "video_codec": str(self.video_codec_combo.currentData() or "auto"),
+            "embed_metadata": self.embed_metadata_check.isChecked(),
             "playlist": self.playlist_check.isChecked(),
             "playlist_items": self.playlist_items_edit.text().strip(),
         }
@@ -636,6 +669,8 @@ class MainWindow(QMainWindow):
             container=str(container or ("m4a" if mode == "audio" else "auto")),
             audio_quality=str(o.get("audio_quality") or "Best"),
             keep_original=bool(o.get("keep_original")),
+            video_codec=str(o.get("video_codec") or "auto"),
+            embed_metadata=bool(o.get("embed_metadata")),
             playlist=bool(o.get("playlist")),
             playlist_items=str(o.get("playlist_items") or "") or None,
         )
@@ -762,7 +797,7 @@ class MainWindow(QMainWindow):
         self._refresh_queue_table()
 
         req = self._request_from_item(item)
-        if ffmpeg_required_for_request(req.mode) and not find_ffmpeg().ffmpeg_path:
+        if ffmpeg_required_for_request(req.mode, req.embed_metadata) and not find_ffmpeg().ffmpeg_path:
             res = QMessageBox.question(
                 self,
                 "ffmpeg required",
@@ -980,6 +1015,12 @@ class MainWindow(QMainWindow):
                 self.audio_quality_combo.setCurrentIndex(idx)
         if "keep_original" in options:
             self.keep_original_check.setChecked(bool(options["keep_original"]))
+        if "video_codec" in options:
+            idx = self.video_codec_combo.findData(str(options["video_codec"]))
+            if idx >= 0:
+                self.video_codec_combo.setCurrentIndex(idx)
+        if "embed_metadata" in options:
+            self.embed_metadata_check.setChecked(bool(options["embed_metadata"]))
         self._update_audio_widgets()
 
     @Slot()

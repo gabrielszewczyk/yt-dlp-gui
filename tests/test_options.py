@@ -37,6 +37,47 @@ class TestBuildYdlOptions(unittest.TestCase):
             opts = build_ydl_options(self._req(td, quality="1080p"))
             self.assertIn("height<=1080", opts["format"])
 
+    def test_build_video_2160_options(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, quality="2160p"))
+            self.assertIn("height<=2160", opts["format"])
+
+    def test_video_codec_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, video_codec="h264"))
+            self.assertIn("[vcodec~='^(avc1|h264)']", opts["format"])
+            # Always keeps a fallback to any best stream.
+            self.assertTrue(opts["format"].endswith("/bv*+ba/b"))
+
+    def test_video_codec_and_height_combined(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, quality="720p", video_codec="av1"))
+            fmt = opts["format"]
+            self.assertIn("[height<=720]", fmt)
+            self.assertIn("[vcodec~='^av01']", fmt)
+            self.assertLess(fmt.index("height<=720"), fmt.index("vcodec~="))
+
+    def test_video_codec_auto_has_no_codec_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, video_codec="auto"))
+            self.assertNotIn("vcodec~=", opts["format"])
+
+    def test_embed_metadata_video(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, embed_metadata=True))
+            self.assertEqual(opts["postprocessors"][0]["key"], "FFmpegMetadata")
+
+    def test_embed_metadata_audio_runs_after_extraction(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, mode="audio", embed_metadata=True))
+            keys = [pp["key"] for pp in opts["postprocessors"]]
+            self.assertEqual(keys, ["FFmpegExtractAudio", "FFmpegMetadata"])
+
+    def test_audio_wav_container(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, mode="audio", container="wav"))
+            self.assertEqual(opts["postprocessors"][0]["preferredcodec"], "wav")
+
     def test_video_container_mkv(self):
         with tempfile.TemporaryDirectory() as td:
             opts = build_ydl_options(self._req(td, container="mkv"))
@@ -121,6 +162,16 @@ class TestBuildYdlOptions(unittest.TestCase):
             filename_template="   ",
         )
         self.assertEqual(build_outtmpl(req), str(Path("/tmp/out") / DEFAULT_FILENAME_TEMPLATE))
+
+    def test_folder_filename_preset_creates_subfolder(self):
+        from yt_dlp_gui.core.options import FILENAME_PRESETS
+
+        template = FILENAME_PRESETS["Channel / Title [ID]"]
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, filename_template=template))
+            out = Path(opts["outtmpl"]["default"])
+            self.assertEqual(out.parent.name, "%(channel,uploader).100s")
+            self.assertTrue(out.name.startswith("%(title).200s"))
 
     # ---------------------------------------------------------------- wiring
     def test_ffmpeg_location_passed(self):

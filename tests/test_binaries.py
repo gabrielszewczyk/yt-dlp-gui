@@ -105,6 +105,8 @@ class TestHelpers(unittest.TestCase):
     def test_ffmpeg_required_for_request(self):
         self.assertTrue(binaries.ffmpeg_required_for_request("audio"))
         self.assertFalse(binaries.ffmpeg_required_for_request("video"))
+        self.assertTrue(binaries.ffmpeg_required_for_request("video", embed_metadata=True))
+        self.assertFalse(binaries.ffmpeg_required_for_request("video", embed_metadata=False))
 
     def test_app_support_dir_is_absolute(self):
         self.assertTrue(binaries.app_support_dir().is_absolute())
