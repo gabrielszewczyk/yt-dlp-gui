@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -12,6 +14,45 @@ class DownloadRequest:
     mode: str  # "video" | "audio"
     quality: str  # "Best" | "1080p" | "720p" | "Best" (audio)
     ffmpeg_location: str | None = None
+
+
+def _default_ca_bundle() -> str | None:
+    """Return a usable CA bundle path for SSL verification.
+
+    macOS python.org/framework builds often lack system cert config, which causes
+    yt-dlp HTTPS fetches to fail with CERTIFICATE_VERIFY_FAILED.
+    """
+    # 1) certifi (best when available)
+    try:
+        import certifi  # type: ignore
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            return cafile
+    except Exception:
+        pass
+
+    # 2) Common system locations (macOS/homebrew/Linux)
+    for candidate in (
+        "/etc/ssl/cert.pem",
+        "/private/etc/ssl/cert.pem",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+        "/usr/local/etc/openssl@3/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+
+    # 3) If a default verify location exists, let ssl use it (no override).
+    try:
+        ctx = ssl.create_default_context()
+        paths = ctx.get_ca_certs()  # may be empty but call is safe
+        # If the environment already has default verify paths configured, don't force a cafile.
+        # We can't easily detect paths directly; fall back to None.
+        _ = paths
+    except Exception:
+        pass
+    return None
 
 
 def build_ydl_options(
@@ -58,6 +99,14 @@ def build_ydl_options(
         "retries": 3,
         "socket_timeout": 30,
     }
+
+    # Fix common macOS Python SSL CA issues (CERTIFICATE_VERIFY_FAILED).
+    cafile = _default_ca_bundle()
+    if cafile:
+        # Some yt-dlp network stacks honor this option name; harmless if ignored.
+        opts.setdefault("cacerts", cafile)
+        # Also expose for codepaths that read env vars.
+        opts.setdefault("_ca_bundle", cafile)
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]
     if postprocessors:

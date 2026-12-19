@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
@@ -85,8 +86,17 @@ class DownloadWorker(QObject):
             self.finished.emit({"status": "error", "error": "URL is empty."})
             return
 
+        old_env = {}
         try:
             opts = build_ydl_options(req, progress_hook=self._progress_hook, log_hook=self._emit_log)
+
+            # Ensure SSL CA bundle is visible to Python/requests stacks used by yt-dlp on macOS.
+            cafile = opts.pop("_ca_bundle", None) or opts.get("cacerts")
+            if cafile and isinstance(cafile, str):
+                for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+                    old_env[k] = os.environ.get(k)
+                    os.environ[k] = cafile
+
             self.started.emit(url)
             self.log.emit(f"Starting: {url}")
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -109,3 +119,9 @@ class DownloadWorker(QObject):
             msg = f"{type(e).__name__}: {e}"
             self.log.emit(f"Error: {msg}")
             self.finished.emit({"status": "error", "error": msg})
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
