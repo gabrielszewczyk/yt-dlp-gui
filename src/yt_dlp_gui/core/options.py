@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,26 @@ def _default_ca_bundle() -> str | None:
     return None
 
 
+def _detect_js_runtimes() -> dict[str, dict[str, Any]]:
+    """Detect a local JS runtime and enable yt-dlp's EJS support.
+
+    YouTube extraction/download without a JS runtime is deprecated and can produce
+    403s / missing formats on current yt-dlp.
+    """
+    # Node is enabled by path and supports current YouTube challenge solvers.
+    node_path = shutil.which("node")
+    if node_path:
+        return {"node": {}}
+    # deno is yt-dlp's default, but only useful when actually installed.
+    if shutil.which("deno"):
+        return {"deno": {}}
+    if shutil.which("bun"):
+        return {"bun": {}}
+    if shutil.which("qjs"):
+        return {"quickjs": {}}
+    return {}
+
+
 def build_ydl_options(
     req: DownloadRequest,
     *,
@@ -105,6 +126,14 @@ def build_ydl_options(
     if cafile:
         # Internal marker consumed by the worker to set SSL env vars for this process.
         opts["_ca_bundle"] = cafile
+
+    # YouTube now needs a JS runtime + downloadable EJS challenge solver to avoid
+    # missing formats and 403s. Enable only runtimes that are actually installed.
+    runtimes = _detect_js_runtimes()
+    if runtimes:
+        opts["js_runtimes"] = runtimes
+        # Allow yt-dlp to fetch the challenge solver script when needed.
+        opts["remote_components"] = ["ejs:github"]
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]
     if postprocessors:

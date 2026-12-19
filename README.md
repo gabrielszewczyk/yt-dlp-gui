@@ -15,6 +15,7 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 - Python 3.10+ (tested with 3.14)
 - `ffmpeg`/`ffprobe` for audio extraction and some video merges
   - The app can download a managed copy into `~/Library/Application Support/yt-dlp-gui/bin/`
+- A JavaScript runtime for current YouTube extraction (the app auto-detects `node`, `deno`, `bun`, or `quickjs` on PATH)
 
 ## Setup (dev)
 
