@@ -6,8 +6,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QFileDialog,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -16,13 +19,19 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QComboBox,
     QWidget,
     QVBoxLayout,
 )
 
 from ..core.binaries import ffmpeg_required_for_request, find_ffmpeg
 from ..core.downloader import DownloadRequest, DownloadWorker
+from ..core.options import (
+    AUDIO_CONTAINERS,
+    AUDIO_QUALITIES,
+    DEFAULT_FILENAME_TEMPLATE,
+    FILENAME_PRESETS,
+    VIDEO_CONTAINERS,
+)
 from ..core.settings import AppSettings, load_settings, save_settings
 from .ffmpeg_install import FfmpegInstallWorker
 from .settings_dialog import SettingsDialog
@@ -35,6 +44,10 @@ class MainWindow(QMainWindow):
         self.resize(760, 460)
 
         self._settings = load_settings()
+        self._container_choices = {
+            "video": self._settings.video_container,
+            "audio": self._settings.audio_container,
+        }
         self._thread: QThread | None = None
         self._worker: DownloadWorker | None = None
         self._ffmpeg_thread: QThread | None = None
@@ -84,6 +97,46 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.browse_btn, 2, 3)
 
         root.addLayout(grid)
+
+        # Output file options
+        output_group = QGroupBox("Output file")
+        out_grid = QGridLayout(output_group)
+        out_grid.setHorizontalSpacing(10)
+        out_grid.setVerticalSpacing(8)
+
+        out_grid.addWidget(QLabel("Filename:"), 0, 0)
+        self.filename_preset_combo = QComboBox()
+        for preset_name in FILENAME_PRESETS:
+            self.filename_preset_combo.addItem(preset_name)
+        self.filename_preset_combo.addItem("Custom...")
+        out_grid.addWidget(self.filename_preset_combo, 0, 1)
+        self.filename_edit = QLineEdit()
+        self.filename_edit.setPlaceholderText(DEFAULT_FILENAME_TEMPLATE)
+        self.filename_edit.setToolTip("yt-dlp output template, e.g. %(title)s [%(id)s].%(ext)s")
+        out_grid.addWidget(self.filename_edit, 0, 2, 1, 3)
+        self.filename_preset_combo.currentTextChanged.connect(self._on_filename_preset_changed)
+
+        out_grid.addWidget(QLabel("Format:"), 1, 0)
+        self.container_combo = QComboBox()
+        self.container_combo.currentIndexChanged.connect(self._on_container_changed)
+        out_grid.addWidget(self.container_combo, 1, 1)
+
+        self.audio_quality_label = QLabel("Audio quality:")
+        out_grid.addWidget(self.audio_quality_label, 1, 2)
+        self.audio_quality_combo = QComboBox()
+        for label, value in (
+            ("Best", "Best"),
+            ("128 kbps", "128"),
+            ("192 kbps", "192"),
+            ("320 kbps", "320"),
+        ):
+            self.audio_quality_combo.addItem(label, value)
+        out_grid.addWidget(self.audio_quality_combo, 1, 3)
+
+        self.keep_original_check = QCheckBox("Keep original file")
+        out_grid.addWidget(self.keep_original_check, 1, 4)
+
+        root.addWidget(output_group)
 
         # Buttons
         btn_row = QHBoxLayout()
@@ -137,11 +190,42 @@ class MainWindow(QMainWindow):
         if qidx >= 0:
             self.quality_combo.setCurrentIndex(qidx)
 
+        # Output file options
+        self._container_choices = {
+            "video": self._settings.video_container,
+            "audio": self._settings.audio_container,
+        }
+        self._rebuild_container_options()
+        preset = self._settings.filename_preset
+        pidx = self.filename_preset_combo.findText(preset)
+        if pidx < 0:
+            pidx = self.filename_preset_combo.findText("Custom...")
+        self.filename_preset_combo.setCurrentIndex(pidx)
+        # If the stored template differs from the preset default, keep the template
+        # and switch to Custom so it is editable.
+        preset_template = FILENAME_PRESETS.get(self.filename_preset_combo.currentText())
+        if preset_template is not None and self._settings.filename_template != preset_template:
+            self.filename_preset_combo.setCurrentText("Custom...")
+        self.filename_edit.setText(self._settings.filename_template or DEFAULT_FILENAME_TEMPLATE)
+        self._on_filename_preset_changed()
+
+        qidx2 = self.audio_quality_combo.findData(self._settings.audio_quality)
+        if qidx2 >= 0:
+            self.audio_quality_combo.setCurrentIndex(qidx2)
+        self.keep_original_check.setChecked(bool(self._settings.keep_original))
+        self._update_audio_widgets()
+
     def _save_settings_from_ui(self) -> None:
         self._settings = AppSettings(
             download_dir=self.dir_edit.text().strip() or str(Path.home() / "Downloads"),
             mode=str(self.mode_combo.currentData() or "video"),
             quality=self.quality_combo.currentText() or "Best",
+            filename_preset=self.filename_preset_combo.currentText() or "Title [ID]",
+            filename_template=self.filename_edit.text().strip() or DEFAULT_FILENAME_TEMPLATE,
+            video_container=self._container_choices.get("video", "auto"),
+            audio_container=self._container_choices.get("audio", "m4a"),
+            audio_quality=str(self.audio_quality_combo.currentData() or "Best"),
+            keep_original=self.keep_original_check.isChecked(),
         )
         save_settings(self._settings)
 
@@ -160,9 +244,68 @@ class MainWindow(QMainWindow):
             self.quality_combo.setCurrentIndex(idx)
         self.quality_combo.blockSignals(False)
 
+    def _rebuild_container_options(self) -> None:
+        mode = str(self.mode_combo.currentData() or "video")
+        preferred = self._container_choices.get(mode)
+        self.container_combo.blockSignals(True)
+        self.container_combo.clear()
+        if mode == "audio":
+            labels = {
+                "m4a": "M4A (AAC)",
+                "mp3": "MP3",
+                "opus": "Opus",
+                "flac": "FLAC",
+                "best": "Keep best (no conversion)",
+            }
+            for value in AUDIO_CONTAINERS:
+                self.container_combo.addItem(labels.get(value, value.upper()), value)
+        else:
+            labels = {"auto": "Auto (MP4)", "mp4": "MP4", "mkv": "MKV", "webm": "WebM"}
+            for value in VIDEO_CONTAINERS:
+                self.container_combo.addItem(labels.get(value, value.upper()), value)
+        idx = self.container_combo.findData(preferred)
+        if idx < 0:
+            idx = 0
+        self.container_combo.setCurrentIndex(idx)
+        self.container_combo.blockSignals(False)
+        value = self.container_combo.currentData()
+        if value:
+            self._container_choices[mode] = str(value)
+        self._update_audio_widgets()
+
+    @Slot()
+    def _on_filename_preset_changed(self) -> None:
+        preset = self.filename_preset_combo.currentText()
+        if preset == "Custom...":
+            self.filename_edit.setEnabled(True)
+            return
+        template = FILENAME_PRESETS.get(preset)
+        if template:
+            self.filename_edit.setText(template)
+        self.filename_edit.setEnabled(False)
+
+    @Slot()
+    def _on_container_changed(self) -> None:
+        mode = str(self.mode_combo.currentData() or "video")
+        value = self.container_combo.currentData()
+        if value:
+            self._container_choices[mode] = str(value)
+        self._update_audio_widgets()
+
+    @Slot()
+    def _update_audio_widgets(self) -> None:
+        is_audio = str(self.mode_combo.currentData() or "video") == "audio"
+        codec = str(self.container_combo.currentData() or "")
+        self.audio_quality_label.setVisible(is_audio)
+        self.audio_quality_combo.setVisible(is_audio)
+        self.keep_original_check.setVisible(is_audio)
+        self.audio_quality_combo.setEnabled(is_audio and codec not in {"best", "flac"})
+        self.keep_original_check.setEnabled(is_audio and codec != "best")
+
     @Slot()
     def _on_mode_changed(self) -> None:
         self._rebuild_quality_options()
+        self._rebuild_container_options()
 
     @Slot()
     def _choose_folder(self) -> None:
@@ -200,9 +343,17 @@ class MainWindow(QMainWindow):
             self.download_btn,
             self.open_folder_btn,
             self.settings_btn,
+            self.filename_preset_combo,
+            self.filename_edit,
+            self.container_combo,
+            self.audio_quality_combo,
+            self.keep_original_check,
         ]:
             w.setDisabled(busy)
         self.cancel_btn.setEnabled(busy)
+        if not busy:
+            self._on_filename_preset_changed()
+            self._update_audio_widgets()
 
     def _refresh_ffmpeg_status(self) -> None:
         status = find_ffmpeg()
@@ -221,6 +372,10 @@ class MainWindow(QMainWindow):
             mode=str(self.mode_combo.currentData() or "video"),
             quality=self.quality_combo.currentText() or "Best",
             ffmpeg_location=self._resolve_ffmpeg_location_for_request(),
+            filename_template=self.filename_edit.text().strip() or DEFAULT_FILENAME_TEMPLATE,
+            container=str(self.container_combo.currentData() or "auto"),
+            audio_quality=str(self.audio_quality_combo.currentData() or "Best"),
+            keep_original=self.keep_original_check.isChecked(),
         )
 
     def _resolve_ffmpeg_location_for_request(self) -> str | None:
@@ -431,8 +586,15 @@ class MainWindow(QMainWindow):
             self.download_btn,
             self.open_folder_btn,
             self.settings_btn,
+            self.filename_preset_combo,
+            self.filename_edit,
+            self.container_combo,
+            self.audio_quality_combo,
+            self.keep_original_check,
         ]:
             w.setDisabled(False)
+        self._on_filename_preset_changed()
+        self._update_audio_widgets()
         self._refresh_ffmpeg_status()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]

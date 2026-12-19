@@ -7,6 +7,11 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 - Choose quality (Best / 1080p / 720p for video, Best for audio)
 - Pick output folder
 - Progress display (%, speed, ETA) and cancel
+- Output file options:
+  - Filename template presets (Title [ID], Title, Title [ID] [date], Channel - Title [ID]) or a custom yt-dlp template
+  - Video container: Auto (MP4), MP4, MKV, WebM
+  - Audio container: M4A, MP3, Opus, FLAC, or keep the best original stream
+  - Audio quality (Best/128/192/320 kbps) and keep-original-file option
 - Settings window for dependency status and managed ffmpeg download/update
 - Remembers last-used settings
 - Auto-detects `ffmpeg` (system PATH or managed app folder); can download a managed macOS copy when needed

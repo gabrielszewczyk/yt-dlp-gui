@@ -1,11 +1,24 @@
 from __future__ import annotations
 
-import os
 import shutil
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+DEFAULT_FILENAME_TEMPLATE = "%(title).200s [%(id)s].%(ext)s"
+
+# Preset output filename templates shown in the UI.
+FILENAME_PRESETS: dict[str, str] = {
+    "Title [ID]": DEFAULT_FILENAME_TEMPLATE,
+    "Title": "%(title).200s.%(ext)s",
+    "Title [ID] [date]": "%(title).200s [%(id)s] [%(upload_date)s].%(ext)s",
+    "Channel - Title [ID]": "%(channel,uploader).100s - %(title).200s [%(id)s].%(ext)s",
+}
+
+VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm")
+AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "best")
+AUDIO_QUALITIES = ("Best", "128", "192", "320")
 
 
 @dataclass
@@ -15,6 +28,19 @@ class DownloadRequest:
     mode: str  # "video" | "audio"
     quality: str  # "Best" | "1080p" | "720p" | "Best" (audio)
     ffmpeg_location: str | None = None
+    # Output file options
+    filename_template: str = DEFAULT_FILENAME_TEMPLATE
+    container: str = "auto"  # video: auto|mp4|mkv|webm ; audio: m4a|mp3|opus|flac|best
+    audio_quality: str = "Best"  # "Best" | "128" | "192" | "320" (kbps)
+    keep_original: bool = False  # audio mode: keep the original downloaded file
+
+
+def build_outtmpl(req: DownloadRequest) -> str:
+    """Build the yt-dlp output template path from the request."""
+    template = (req.filename_template or "").strip() or DEFAULT_FILENAME_TEMPLATE
+    if "%(ext)" not in template:
+        template = f"{template}.%(ext)s"
+    return str(Path(req.output_dir).expanduser() / template)
 
 
 def _default_ca_bundle() -> str | None:
@@ -44,13 +70,9 @@ def _default_ca_bundle() -> str | None:
         if Path(candidate).is_file():
             return candidate
 
-    # 3) If a default verify location exists, let ssl use it (no override).
+    # 3) Let ssl use its defaults when we cannot find an explicit bundle.
     try:
-        ctx = ssl.create_default_context()
-        paths = ctx.get_ca_certs()  # may be empty but call is safe
-        # If the environment already has default verify paths configured, don't force a cafile.
-        # We can't easily detect paths directly; fall back to None.
-        _ = paths
+        ssl.create_default_context()
     except Exception:
         pass
     return None
@@ -63,8 +85,7 @@ def _detect_js_runtimes() -> dict[str, dict[str, Any]]:
     403s / missing formats on current yt-dlp.
     """
     # Node is enabled by path and supports current YouTube challenge solvers.
-    node_path = shutil.which("node")
-    if node_path:
+    if shutil.which("node"):
         return {"node": {}}
     # deno is yt-dlp's default, but only useful when actually installed.
     if shutil.which("deno"):
@@ -84,20 +105,26 @@ def build_ydl_options(
 ) -> dict[str, Any]:
     out_dir = Path(req.output_dir).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
-    outtmpl = str(out_dir / "%(title).200s [%(id)s].%(ext)s")
+    outtmpl = build_outtmpl(req)
 
     postprocessors: list[dict[str, Any]] = []
     merge_output_format: str | None = None
 
     if req.mode == "audio":
         fmt = "ba/b"
-        postprocessors.append(
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "m4a",
-                "preferredquality": "0",
-            }
-        )
+        codec = (req.container or "m4a").strip().lower()
+        if codec not in AUDIO_CONTAINERS:
+            codec = "m4a"
+        if codec != "best":
+            quality = (req.audio_quality or "Best").strip()
+            preferred_quality = "0" if quality.lower() == "best" else quality
+            postprocessors.append(
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": codec,
+                    "preferredquality": preferred_quality,
+                }
+            )
     else:
         q = (req.quality or "Best").strip().lower()
         if q == "1080p":
@@ -106,7 +133,10 @@ def build_ydl_options(
             fmt = "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b"
         else:
             fmt = "bv*+ba/b"
-        merge_output_format = "mp4"
+        container = (req.container or "auto").strip().lower()
+        if container not in VIDEO_CONTAINERS:
+            container = "auto"
+        merge_output_format = "mp4" if container == "auto" else container
 
     opts: dict[str, Any] = {
         "outtmpl": {"default": outtmpl},
@@ -120,6 +150,9 @@ def build_ydl_options(
         "retries": 3,
         "socket_timeout": 30,
     }
+
+    if req.mode == "audio" and req.keep_original and postprocessors:
+        opts["keepvideo"] = True
 
     # Fix common macOS Python SSL CA issues (CERTIFICATE_VERIFY_FAILED).
     cafile = _default_ca_bundle()
