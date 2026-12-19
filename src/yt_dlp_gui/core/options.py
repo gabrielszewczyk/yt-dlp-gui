@@ -103,10 +103,8 @@ def build_ydl_options(
     # Fix common macOS Python SSL CA issues (CERTIFICATE_VERIFY_FAILED).
     cafile = _default_ca_bundle()
     if cafile:
-        # Some yt-dlp network stacks honor this option name; harmless if ignored.
-        opts.setdefault("cacerts", cafile)
-        # Also expose for codepaths that read env vars.
-        opts.setdefault("_ca_bundle", cafile)
+        # Internal marker consumed by the worker to set SSL env vars for this process.
+        opts["_ca_bundle"] = cafile
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]
     if postprocessors:
