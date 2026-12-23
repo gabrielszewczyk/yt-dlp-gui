@@ -32,6 +32,11 @@ class AppSettings:
     keep_original: bool = False
     video_codec: str = "auto"
     embed_metadata: bool = False
+    embed_chapters: bool = False
+    split_chapters: bool = False
+    metadata_title: str = ""
+    metadata_artist: str = ""
+    metadata_album: str = ""
     write_subs: bool = False
     embed_subs: bool = False
     sub_langs: str = "en"
@@ -89,6 +94,11 @@ def load_settings() -> AppSettings:
         keep_original=flag("keep_original", False),
         video_codec=text("video_codec", "auto"),
         embed_metadata=flag("embed_metadata", False),
+        embed_chapters=flag("embed_chapters", False),
+        split_chapters=flag("split_chapters", False),
+        metadata_title=s.value("metadata_title", "", type=str) or "",
+        metadata_artist=s.value("metadata_artist", "", type=str) or "",
+        metadata_album=s.value("metadata_album", "", type=str) or "",
         write_subs=flag("write_subs", False),
         embed_subs=flag("embed_subs", False),
         sub_langs=text("sub_langs", "en"),
@@ -125,6 +135,9 @@ def save_settings(settings: AppSettings) -> None:
         "audio_container",
         "audio_quality",
         "video_codec",
+        "metadata_title",
+        "metadata_artist",
+        "metadata_album",
         "sub_langs",
         "sponsorblock_categories",
         "sponsorblock_action",
@@ -143,6 +156,8 @@ def save_settings(settings: AppSettings) -> None:
         "ask_folder",
         "keep_original",
         "embed_metadata",
+        "embed_chapters",
+        "split_chapters",
         "write_subs",
         "embed_subs",
         "sub_auto",

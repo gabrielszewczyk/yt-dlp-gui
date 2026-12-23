@@ -79,6 +79,53 @@ class TestBuildYdlOptions(unittest.TestCase):
             opts = build_ydl_options(self._req(td, mode="audio", container="wav"))
             self.assertEqual(opts["postprocessors"][0]["preferredcodec"], "wav")
 
+    def test_audio_aac_container(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, mode="audio", container="aac"))
+            self.assertEqual(opts["postprocessors"][0]["preferredcodec"], "aac")
+
+    def test_video_mov_container(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, container="mov"))
+            self.assertEqual(opts["merge_output_format"], "mov")
+
+    # ------------------------------------------------------- metadata/chapters
+    def test_embed_chapters_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, embed_chapters=True))
+            pp = opts["postprocessors"][0]
+            self.assertEqual(pp["key"], "FFmpegMetadata")
+            self.assertFalse(pp["add_metadata"])
+            self.assertTrue(pp["add_chapters"])
+
+    def test_split_chapters_postprocessor(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, split_chapters=True))
+            keys = [pp["key"] for pp in opts["postprocessors"]]
+            self.assertEqual(keys[-1], "FFmpegSplitChapters")
+
+    def test_metadata_overrides_are_applied(self):
+        from yt_dlp import YoutubeDL
+
+        from yt_dlp_gui.core.downloader import MetadataOverridePP
+
+        ydl = YoutubeDL({"quiet": True})
+        pp = MetadataOverridePP(ydl, title="New title", artist="New artist", album="New album")
+        _, info = pp.run({"title": "Old", "artist": "Old", "album": "Old"})
+        self.assertEqual(info["title"], "New title")
+        self.assertEqual(info["artist"], "New artist")
+        self.assertEqual(info["album"], "New album")
+
+    def test_metadata_overrides_empty_keep_values(self):
+        from yt_dlp import YoutubeDL
+
+        from yt_dlp_gui.core.downloader import MetadataOverridePP
+
+        ydl = YoutubeDL({"quiet": True})
+        pp = MetadataOverridePP(ydl, title="  ", artist="", album="")
+        _, info = pp.run({"title": "Old", "artist": "Old", "album": "Old"})
+        self.assertEqual(info, {"title": "Old", "artist": "Old", "album": "Old"})
+
     def test_video_container_mkv(self):
         with tempfile.TemporaryDirectory() as td:
             opts = build_ydl_options(self._req(td, container="mkv"))

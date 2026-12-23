@@ -16,10 +16,11 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
   - Video codec preference: Auto, H.264, H.265 (HEVC), VP9, AV1 (with automatic fallback).
   - Filename template presets (`Title [ID]`, `Title`, `Title [ID] [date]`, `Channel - Title [ID]`) or a custom yt-dlp template.
   - Folder-sorting filename presets: `Channel / Title [ID]`, `Date / Title [ID]`, `Playlist / Title [ID]`.
-  - Video container: Auto (MP4), MP4, MKV, WebM.
-  - Audio container: M4A, MP3, Opus, FLAC, WAV, or keep the best original stream.
+  - Video container: Auto (MP4), MP4, MKV, WebM, MOV.
+  - Audio container: M4A, MP3, Opus, FLAC, WAV, AAC, ALAC, Vorbis, or keep the best original stream.
   - Audio quality (Best / 128 / 192 / 320 kbps) and a keep-original-file option.
-  - **Embed metadata** – writes title, artist (channel), date, description and chapters into the file (requires ffmpeg).
+  - **Embed metadata** – writes title, artist (channel), date and description into the file (requires ffmpeg), with optional title/artist/album overrides.
+  - **Chapters** – add chapters to the file and/or split the video into one file per chapter.
   - **Embed thumbnail** – cover art in the output file (requires ffmpeg + mutagen).
   - **Subtitles** – download and/or embed, choose languages or `all`, include auto-generated.
   - **SponsorBlock** – remove or mark sponsor/intro/outro segments.
@@ -29,6 +30,7 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
   - Folder templates (`Channel / Year`, `Playlist`, `Date`, ... or custom) to sort downloads into subfolders.
   - Optional “ask for folder for each download”.
   - **Template builder** dialog with live preview for both folder and filename templates.
+- Advanced options organised into Naming / Extras / Network / Presets tabs.
 - **Network options** – cookies from a browser or file, proxy, download rate limit.
 - **Presets** – built-in presets plus your own saved presets.
 - **History tab** – completed files with Open / Show in Finder actions.

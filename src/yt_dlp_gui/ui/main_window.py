@@ -194,6 +194,33 @@ class MainWindow(QMainWindow):
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         advanced_layout.setSpacing(8)
 
+        self.advanced_tabs = QTabWidget()
+        advanced_layout.addWidget(self.advanced_tabs)
+
+        naming_page = QWidget()
+        naming_layout = QVBoxLayout(naming_page)
+        naming_layout.setContentsMargins(8, 8, 8, 8)
+        naming_layout.setSpacing(8)
+        self.advanced_tabs.addTab(naming_page, "Naming")
+
+        extras_page = QWidget()
+        extras_layout = QVBoxLayout(extras_page)
+        extras_layout.setContentsMargins(8, 8, 8, 8)
+        extras_layout.setSpacing(8)
+        self.advanced_tabs.addTab(extras_page, "Extras")
+
+        network_page = QWidget()
+        network_layout = QVBoxLayout(network_page)
+        network_layout.setContentsMargins(8, 8, 8, 8)
+        network_layout.setSpacing(8)
+        self.advanced_tabs.addTab(network_page, "Network")
+
+        presets_page = QWidget()
+        presets_layout = QVBoxLayout(presets_page)
+        presets_layout.setContentsMargins(8, 8, 8, 8)
+        presets_layout.setSpacing(8)
+        self.advanced_tabs.addTab(presets_page, "Presets")
+
         # ---- Save location ------------------------------------------------
         save_group = QGroupBox("Save location")
         save_grid = QGridLayout(save_group)
@@ -225,7 +252,7 @@ class MainWindow(QMainWindow):
 
         self.ask_folder_check = QCheckBox("Ask for folder for each download")
         save_grid.addWidget(self.ask_folder_check, 2, 0, 1, 4)
-        advanced_layout.addWidget(save_group)
+        naming_layout.addWidget(save_group)
 
         # ---- Output file ---------------------------------------------------
         output_group = QGroupBox("Output file")
@@ -287,7 +314,7 @@ class MainWindow(QMainWindow):
         self.audio_hint_label.setWordWrap(True)
         self.audio_hint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         out_grid.addWidget(self.audio_hint_label, 2, 0, 1, 5)
-        advanced_layout.addWidget(output_group)
+        naming_layout.addWidget(output_group)
 
         # ---- Extras --------------------------------------------------------
         extras_group = QGroupBox("Extras")
@@ -297,8 +324,9 @@ class MainWindow(QMainWindow):
 
         self.embed_metadata_check = QCheckBox("Embed metadata")
         self.embed_metadata_check.setToolTip(
-            "Embed title, artist, date, description and chapters into the downloaded file (requires ffmpeg)."
+            "Embed title, artist, date and description into the downloaded file (requires ffmpeg)."
         )
+        self.embed_metadata_check.toggled.connect(self._on_embed_metadata_toggled)
         extras_grid.addWidget(self.embed_metadata_check, 0, 0, 1, 2)
 
         self.embed_thumbnail_check = QCheckBox("Embed thumbnail")
@@ -335,7 +363,31 @@ class MainWindow(QMainWindow):
         extras_grid.addWidget(self.sponsorblock_action_combo, 2, 3)
         self.sponsorblock_check.toggled.connect(self.sponsorblock_categories_edit.setEnabled)
         self.sponsorblock_check.toggled.connect(self.sponsorblock_action_combo.setEnabled)
-        advanced_layout.addWidget(extras_group)
+
+        extras_grid.addWidget(QLabel("Title override:"), 3, 0)
+        self.metadata_title_edit = QLineEdit()
+        self.metadata_title_edit.setPlaceholderText("auto (video title)")
+        extras_grid.addWidget(self.metadata_title_edit, 3, 1)
+        extras_grid.addWidget(QLabel("Artist override:"), 3, 2)
+        self.metadata_artist_edit = QLineEdit()
+        self.metadata_artist_edit.setPlaceholderText("auto (channel)")
+        extras_grid.addWidget(self.metadata_artist_edit, 3, 3)
+        extras_grid.addWidget(QLabel("Album override:"), 3, 4)
+        self.metadata_album_edit = QLineEdit()
+        self.metadata_album_edit.setPlaceholderText("auto")
+        extras_grid.addWidget(self.metadata_album_edit, 3, 5)
+
+        self.embed_chapters_check = QCheckBox("Add chapters")
+        self.embed_chapters_check.setChecked(False)
+        self.embed_chapters_check.setToolTip("Write the video chapters into the file (requires ffmpeg).")
+        extras_grid.addWidget(self.embed_chapters_check, 4, 0)
+        self.split_chapters_check = QCheckBox("Split into chapter files")
+        self.split_chapters_check.setToolTip(
+            "Create one file per chapter. Requires chapters (YouTube or SponsorBlock)."
+        )
+        extras_grid.addWidget(self.split_chapters_check, 4, 1, 1, 2)
+
+        extras_layout.addWidget(extras_group)
 
         # ---- Network -------------------------------------------------------
         network_group = QGroupBox("Network")
@@ -379,7 +431,7 @@ class MainWindow(QMainWindow):
         self.rate_limit_edit = QLineEdit()
         self.rate_limit_edit.setPlaceholderText("e.g. 2M")
         net_grid.addWidget(self.rate_limit_edit, 2, 3)
-        advanced_layout.addWidget(network_group)
+        network_layout.addWidget(network_group)
 
         # ---- Scope: single / playlist / channel ----------------------------
         scope_row = QHBoxLayout()
@@ -397,7 +449,7 @@ class MainWindow(QMainWindow):
         self.playlist_items_edit.setEnabled(False)
         scope_row.addWidget(self.playlist_items_edit)
         scope_row.addStretch(1)
-        advanced_layout.addLayout(scope_row)
+        naming_layout.addLayout(scope_row)
 
         self.channel_group = QGroupBox("Channel options")
         channel_grid = QGridLayout(self.channel_group)
@@ -423,7 +475,7 @@ class MainWindow(QMainWindow):
         self.lazy_playlist_check.setChecked(True)
         channel_grid.addWidget(self.lazy_playlist_check, 1, 3, 1, 3)
         self.channel_group.setVisible(False)
-        advanced_layout.addWidget(self.channel_group)
+        naming_layout.addWidget(self.channel_group)
 
         # ---- Presets -------------------------------------------------------
         preset_row = QHBoxLayout()
@@ -439,7 +491,11 @@ class MainWindow(QMainWindow):
         preset_row.addWidget(self.apply_preset_btn)
         preset_row.addWidget(self.save_preset_btn)
         preset_row.addWidget(self.delete_preset_btn)
-        advanced_layout.addLayout(preset_row)
+        presets_layout.addLayout(preset_row)
+        presets_layout.addStretch(1)
+        naming_layout.addStretch(1)
+        extras_layout.addStretch(1)
+        network_layout.addStretch(1)
 
         advanced_scroll = QScrollArea()
         advanced_scroll.setWidgetResizable(True)
@@ -618,6 +674,11 @@ class MainWindow(QMainWindow):
 
         # Extras
         self.embed_metadata_check.setChecked(bool(self._settings.embed_metadata))
+        self.embed_chapters_check.setChecked(bool(self._settings.embed_chapters))
+        self.split_chapters_check.setChecked(bool(self._settings.split_chapters))
+        self.metadata_title_edit.setText(self._settings.metadata_title)
+        self.metadata_artist_edit.setText(self._settings.metadata_artist)
+        self.metadata_album_edit.setText(self._settings.metadata_album)
         self.embed_thumbnail_check.setChecked(bool(self._settings.embed_thumbnail))
         self.write_subs_check.setChecked(bool(self._settings.write_subs))
         self.embed_subs_check.setChecked(bool(self._settings.embed_subs))
@@ -669,6 +730,11 @@ class MainWindow(QMainWindow):
             keep_original=self.keep_original_check.isChecked(),
             video_codec=str(self.video_codec_combo.currentData() or "auto"),
             embed_metadata=self.embed_metadata_check.isChecked(),
+            embed_chapters=self.embed_chapters_check.isChecked(),
+            split_chapters=self.split_chapters_check.isChecked(),
+            metadata_title=self.metadata_title_edit.text().strip(),
+            metadata_artist=self.metadata_artist_edit.text().strip(),
+            metadata_album=self.metadata_album_edit.text().strip(),
             write_subs=self.write_subs_check.isChecked(),
             embed_subs=self.embed_subs_check.isChecked(),
             sub_langs=self.sub_langs_edit.text().strip() or "en",
@@ -804,6 +870,11 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.cookies_file_edit.setText(path)
+
+    @Slot(bool)
+    def _on_embed_metadata_toggled(self, checked: bool) -> None:
+        if checked and not self.embed_chapters_check.isChecked():
+            self.embed_chapters_check.setChecked(True)
 
     @Slot()
     def _on_container_changed(self) -> None:
@@ -995,6 +1066,11 @@ class MainWindow(QMainWindow):
             "keep_original": self.keep_original_check.isChecked(),
             "video_codec": str(self.video_codec_combo.currentData() or "auto"),
             "embed_metadata": self.embed_metadata_check.isChecked(),
+            "embed_chapters": self.embed_chapters_check.isChecked(),
+            "split_chapters": self.split_chapters_check.isChecked(),
+            "metadata_title": self.metadata_title_edit.text().strip(),
+            "metadata_artist": self.metadata_artist_edit.text().strip(),
+            "metadata_album": self.metadata_album_edit.text().strip(),
             "embed_thumbnail": self.embed_thumbnail_check.isChecked(),
             "write_subs": self.write_subs_check.isChecked(),
             "embed_subs": self.embed_subs_check.isChecked(),
@@ -1039,6 +1115,11 @@ class MainWindow(QMainWindow):
             keep_original=bool(o.get("keep_original")),
             video_codec=str(o.get("video_codec") or "auto"),
             embed_metadata=bool(o.get("embed_metadata")),
+            embed_chapters=bool(o.get("embed_chapters", True)),
+            split_chapters=bool(o.get("split_chapters")),
+            metadata_title=str(o.get("metadata_title") or ""),
+            metadata_artist=str(o.get("metadata_artist") or ""),
+            metadata_album=str(o.get("metadata_album") or ""),
             folder_template=str(o.get("folder_template") or ""),
             write_subs=bool(o.get("write_subs")),
             embed_subs=bool(o.get("embed_subs")),
@@ -1228,6 +1309,8 @@ class MainWindow(QMainWindow):
             embed_subs=bool(o.get("embed_subs")),
             sponsorblock=bool(o.get("sponsorblock")),
             sponsorblock_action=str(o.get("sponsorblock_action") or "remove"),
+            embed_chapters=bool(o.get("embed_chapters", True)),
+            split_chapters=bool(o.get("split_chapters")),
         )
 
     @Slot()
@@ -1560,6 +1643,8 @@ class MainWindow(QMainWindow):
 
         for key, checkbox in (
             ("embed_metadata", self.embed_metadata_check),
+            ("embed_chapters", self.embed_chapters_check),
+            ("split_chapters", self.split_chapters_check),
             ("embed_thumbnail", self.embed_thumbnail_check),
             ("write_subs", self.write_subs_check),
             ("embed_subs", self.embed_subs_check),
@@ -1570,6 +1655,9 @@ class MainWindow(QMainWindow):
                 checkbox.setChecked(bool(options[key]))
 
         for key, edit in (
+            ("metadata_title", self.metadata_title_edit),
+            ("metadata_artist", self.metadata_artist_edit),
+            ("metadata_album", self.metadata_album_edit),
             ("sub_langs", self.sub_langs_edit),
             ("sponsorblock_categories", self.sponsorblock_categories_edit),
             ("cookies_profile", self.cookies_profile_edit),

@@ -10,6 +10,10 @@ if (-not (Test-Path $Python)) {
     $Python = "python"
 }
 
+if (-not (Test-Path (Join-Path $Root "assets\icon.ico"))) {
+    & $Python scripts\make_ico.py
+}
+
 & $Python -m PyInstaller --noconfirm --clean packaging/windows.spec
 
 $Exe = Join-Path $Root "dist\yt-dlp-gui\yt-dlp-gui.exe"

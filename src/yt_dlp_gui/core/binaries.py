@@ -291,6 +291,8 @@ def ffmpeg_required_for_request(
     embed_subs: bool = False,
     sponsorblock: bool = False,
     sponsorblock_action: str = "remove",
+    embed_chapters: bool = False,
+    split_chapters: bool = False,
 ) -> bool:
     # Audio extraction and several postprocessors require ffmpeg. Some video
     # merges also benefit/require it, but we only hard-require it for these cases.
@@ -299,5 +301,7 @@ def ffmpeg_required_for_request(
         or embed_metadata
         or embed_thumbnail
         or embed_subs
+        or embed_chapters
+        or split_chapters
         or (sponsorblock and sponsorblock_action == "remove")
     )

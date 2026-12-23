@@ -35,7 +35,7 @@ FOLDER_PRESETS: dict[str, str] = {
     "Date": "%(upload_date>%Y-%m-%d)s",
 }
 
-VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm")
+VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm", "mov")
 VIDEO_QUALITIES = ("Best", "2160p", "1440p", "1080p", "720p", "480p", "360p")
 VIDEO_CODECS = ("auto", "h264", "h265", "vp9", "av1")
 # Regexes matched against yt-dlp's vcodec field.
@@ -46,7 +46,7 @@ VIDEO_CODEC_FILTERS: dict[str, str] = {
     "av1": r"^av01",
 }
 
-AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "wav", "best")
+AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "wav", "aac", "alac", "vorbis", "best")
 AUDIO_QUALITIES = ("Best", "128", "192", "320")
 
 # Browser cookie sources supported by yt-dlp (empty = don't read cookies).
@@ -87,6 +87,11 @@ class DownloadRequest:
     lazy_playlist: bool = True
     video_codec: str = "auto"  # auto|h264|h265|vp9|av1
     embed_metadata: bool = False  # embed title/artist/etc. into the file (needs ffmpeg)
+    embed_chapters: bool = False  # write chapters into the file (needs ffmpeg)
+    split_chapters: bool = False  # split the video into one file per chapter
+    metadata_title: str = ""  # optional overrides ("auto" when empty)
+    metadata_artist: str = ""
+    metadata_album: str = ""
     # Save location / naming
     folder_template: str = ""  # optional subfolders, e.g. "%(uploader)s/%(upload_date>%Y)s"
     # Extras
@@ -320,9 +325,17 @@ def build_ydl_options(
             }
         )
 
-    # --- Metadata (after any extraction/merge/chapter edits) ---------
-    if req.embed_metadata:
-        postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": True})
+    # --- Metadata / chapters (after any extraction/merge/chapter edits)
+    if req.embed_metadata or req.embed_chapters:
+        postprocessors.append(
+            {
+                "key": "FFmpegMetadata",
+                "add_metadata": bool(req.embed_metadata),
+                "add_chapters": bool(req.embed_chapters),
+            }
+        )
+    if req.split_chapters:
+        postprocessors.append({"key": "FFmpegSplitChapters"})
 
     # --- Thumbnail ----------------------------------------------------
     if req.embed_thumbnail:

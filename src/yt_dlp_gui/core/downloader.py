@@ -4,12 +4,39 @@ from typing import Any
 
 import yt_dlp
 from PySide6.QtCore import QObject, Signal, Slot
+from yt_dlp.postprocessor import PostProcessor
 
 from .options import DownloadRequest, build_ydl_options, ssl_cert_env
 
 
 class DownloadCancelled(Exception):
     pass
+
+
+class MetadataOverridePP(PostProcessor):
+    """Overrides metadata fields before the file is written (runs pre-process)."""
+
+    def __init__(
+        self,
+        downloader,
+        *,
+        title: str = "",
+        artist: str = "",
+        album: str = "",
+    ) -> None:
+        super().__init__(downloader)
+        self._title = (title or "").strip()
+        self._artist = (artist or "").strip()
+        self._album = (album or "").strip()
+
+    def run(self, information):
+        if self._title:
+            information["title"] = self._title
+        if self._artist:
+            information["artist"] = self._artist
+        if self._album:
+            information["album"] = self._album
+        return [], information
 
 
 def _safe_float(value: Any) -> float | None:
@@ -105,6 +132,19 @@ class DownloadWorker(QObject):
             self.log.emit(f"Starting: {url}")
             with ssl_cert_env(opts):
                 with yt_dlp.YoutubeDL(opts) as ydl:
+                    if any(
+                        (value or "").strip()
+                        for value in (req.metadata_title, req.metadata_artist, req.metadata_album)
+                    ):
+                        ydl.add_post_processor(
+                            MetadataOverridePP(
+                                ydl,
+                                title=req.metadata_title,
+                                artist=req.metadata_artist,
+                                album=req.metadata_album,
+                            ),
+                            when="pre_process",
+                        )
                     ydl.download([url])
             if self._cancelled:
                 # Should normally be raised from hook, but guard anyway.
