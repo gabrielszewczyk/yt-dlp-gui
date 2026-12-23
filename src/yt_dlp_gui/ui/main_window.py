@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QUrl, Slot
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -508,6 +508,7 @@ class MainWindow(QMainWindow):
 
         # ---- Queue ---------------------------------------------------------
         queue_group = QGroupBox("Queue")
+        self.queue_group = queue_group
         queue_layout = QVBoxLayout(queue_group)
         self.queue_table = QTableWidget(0, 4)
         self.queue_table.setHorizontalHeaderLabels(["Title / URL", "Mode", "Status", "Progress"])
@@ -518,6 +519,7 @@ class MainWindow(QMainWindow):
         self.queue_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.queue_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.queue_table.verticalHeader().setVisible(False)
+        self.queue_table.itemSelectionChanged.connect(self._update_queue_action_buttons)
         queue_layout.addWidget(self.queue_table, 1)
 
         queue_buttons = QHBoxLayout()
@@ -595,6 +597,11 @@ class MainWindow(QMainWindow):
         settings_row.addStretch(1)
         settings_row.addWidget(self.settings_btn)
         layout.addLayout(settings_row)
+
+        self.add_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        self.add_shortcut.activated.connect(self._add_to_queue)
+        self.add_shortcut_meta = QShortcut(QKeySequence("Meta+Return"), self)
+        self.add_shortcut_meta.activated.connect(self._add_to_queue)
 
         return tab
 
@@ -1263,6 +1270,7 @@ class MainWindow(QMainWindow):
         return status_cell
 
     def _refresh_queue_table(self) -> None:
+        self.queue_group.setTitle(f"Queue ({len(self._queue.items)})")
         self.queue_table.setRowCount(len(self._queue.items))
         for row, item in enumerate(self._queue.items):
             title = item.title or item.url
@@ -1296,6 +1304,16 @@ class MainWindow(QMainWindow):
     def _update_queue_buttons(self) -> None:
         self.start_btn.setEnabled(not self._queue_running and self._queue.pending_count() > 0)
         self.stop_btn.setEnabled(self._queue_running)
+        self._update_queue_action_buttons()
+
+    def _update_queue_action_buttons(self) -> None:
+        ids = self._selected_queue_ids() if hasattr(self, "queue_table") else []
+        has_selection = bool(ids)
+        self.retry_btn.setEnabled(has_selection)
+        self.apply_opts_btn.setEnabled(has_selection)
+        self.remove_btn.setEnabled(has_selection)
+        self.move_up_btn.setEnabled(len(ids) == 1)
+        self.move_down_btn.setEnabled(len(ids) == 1)
 
     def _parallel_limit(self) -> int:
         return int(self.parallel_spin.value())
