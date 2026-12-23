@@ -53,11 +53,12 @@ class DownloadWorker(QObject):
     log = Signal(str)
     finished = Signal(dict)  # {status: "success"/"cancelled"/"error", ...}
     started = Signal(str)
-    file_saved = Signal(str)  # final path of each saved file (playlists: one per item)
+    file_saved = Signal(str, str)  # item id, final path of each saved file
 
-    def __init__(self, request: DownloadRequest) -> None:
+    def __init__(self, request: DownloadRequest, item_id: str = "") -> None:
         super().__init__()
         self.request = request
+        self.item_id = item_id
         self._cancelled = False
 
     @Slot()
@@ -68,7 +69,7 @@ class DownloadWorker(QObject):
         self.log.emit(message)
 
     def _file_hook(self, filename: str) -> None:
-        self.file_saved.emit(str(filename))
+        self.file_saved.emit(self.item_id, str(filename))
 
     def _progress_hook(self, d: dict[str, Any]) -> None:
         if self._cancelled:
@@ -84,6 +85,7 @@ class DownloadWorker(QObject):
             percent = max(0.0, min(100.0, (downloaded / total) * 100.0))
 
         payload = {
+            "item_id": self.item_id,
             "status": status,
             "title": title,
             "filename": d.get("filename"),
@@ -117,7 +119,7 @@ class DownloadWorker(QObject):
         req = self.request
         url = (req.url or "").strip()
         if not url:
-            self.finished.emit({"status": "error", "error": "URL is empty."})
+            self.finished.emit({"item_id": self.item_id, "status": "error", "error": "URL is empty."})
             return
 
         try:
@@ -148,19 +150,21 @@ class DownloadWorker(QObject):
                     ydl.download([url])
             if self._cancelled:
                 # Should normally be raised from hook, but guard anyway.
-                self.finished.emit({"status": "cancelled", "error": "Download cancelled by user."})
+                self.finished.emit(
+                    {"item_id": self.item_id, "status": "cancelled", "error": "Download cancelled by user."}
+                )
                 return
-            self.finished.emit({"status": "success"})
+            self.finished.emit({"item_id": self.item_id, "status": "success"})
         except DownloadCancelled as e:
             self.log.emit(str(e))
-            self.finished.emit({"status": "cancelled", "error": str(e)})
+            self.finished.emit({"item_id": self.item_id, "status": "cancelled", "error": str(e)})
         except yt_dlp.utils.DownloadError as e:
             msg = str(e).strip()
             # Clean common prefix noise
             msg = msg.replace("ERROR: ", "", 1)
             self.log.emit(f"Error: {msg}")
-            self.finished.emit({"status": "error", "error": msg})
+            self.finished.emit({"item_id": self.item_id, "status": "error", "error": msg})
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             self.log.emit(f"Error: {msg}")
-            self.finished.emit({"status": "error", "error": msg})
+            self.finished.emit({"item_id": self.item_id, "status": "error", "error": msg})

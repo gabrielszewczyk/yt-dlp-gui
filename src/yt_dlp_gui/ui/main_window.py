@@ -5,7 +5,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QUrl, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -65,6 +65,23 @@ from .probe import ProbeWorker
 from .settings_dialog import SettingsDialog
 from .template_builder import TemplateBuilderDialog, preview_template
 
+
+class _DownloadContext(QObject):
+    """Per-item QObject that keeps cross-thread connections queued to the UI thread."""
+
+    def __init__(self, window, item_id: str, thread: QThread, worker: DownloadWorker) -> None:
+        super().__init__(window)
+        self._window = window
+        self._item_id = item_id
+        self._thread = thread
+        self._worker = worker
+
+    @Slot()
+    def on_thread_finished(self) -> None:
+        self._window._on_worker_thread_finished(self._item_id, self._thread, self._worker)
+        self.deleteLater()
+
+
 _STATUS_LABELS = {
     STATUS_PENDING: "Pending",
     STATUS_RUNNING: "Downloading",
@@ -94,6 +111,7 @@ class MainWindow(QMainWindow):
 
         # Active download workers: item id -> (thread, worker)
         self._workers: dict[str, tuple[QThread, DownloadWorker]] = {}
+        self._worker_contexts: dict[str, _DownloadContext] = {}
         self._active_rows: dict[str, dict] = {}
 
         # Queue state
@@ -1402,19 +1420,20 @@ class MainWindow(QMainWindow):
     def _launch_item(self, item: QueueItem) -> None:
         req = self._request_from_item(item)
         thread = QThread(self)
-        worker = DownloadWorker(req)
+        worker = DownloadWorker(req, item.id)
         worker.moveToThread(thread)
 
         thread.started.connect(worker.run)
         worker.started.connect(self._on_worker_started)
         worker.log.connect(self._append_log)
-        worker.progress.connect(lambda payload, iid=item.id: self._on_progress(iid, payload))
-        worker.file_saved.connect(lambda path, iid=item.id: self._on_file_saved(iid, path))
-        worker.finished.connect(lambda result, iid=item.id: self._on_item_finished(iid, result))
+        worker.progress.connect(self._on_progress)
+        worker.file_saved.connect(self._on_file_saved)
+        worker.finished.connect(self._on_item_finished)
         worker.finished.connect(thread.quit)
-        thread.finished.connect(
-            lambda iid=item.id, t=thread, w=worker: self._on_worker_thread_finished(iid, t, w)
-        )
+
+        context = _DownloadContext(self, item.id, thread, worker)
+        thread.finished.connect(context.on_thread_finished)
+        self._worker_contexts[item.id] = context
 
         self._workers[item.id] = (thread, worker)
         self._add_active_row(item)
@@ -1427,8 +1446,11 @@ class MainWindow(QMainWindow):
     def _on_worker_started(self, url: str) -> None:
         self.status_label.setText(f"Downloading ({len(self._workers)} active)...")
 
-    @Slot(str, dict)
-    def _on_progress(self, item_id: str, payload: dict) -> None:
+    @Slot(dict)
+    def _on_progress(self, payload: dict) -> None:
+        item_id = str(payload.get("item_id") or "")
+        if not item_id:
+            return
         status = payload.get("status")
         percent = payload.get("percent")
         title = payload.get("title") or ""
@@ -1551,8 +1573,11 @@ class MainWindow(QMainWindow):
         self._history.add(HistoryEntry(title=title, path=path, url=url, mode=mode))
         self._refresh_history_table()
 
-    @Slot(str, dict)
-    def _on_item_finished(self, item_id: str, result: dict) -> None:
+    @Slot(dict)
+    def _on_item_finished(self, result: dict) -> None:
+        item_id = str(result.get("item_id") or "")
+        if not item_id:
+            return
         status = result.get("status")
         if status == "success":
             self._queue.mark_done(item_id)
@@ -1574,6 +1599,7 @@ class MainWindow(QMainWindow):
 
     def _on_worker_thread_finished(self, item_id: str, thread: QThread, worker: DownloadWorker) -> None:
         self._workers.pop(item_id, None)
+        self._worker_contexts.pop(item_id, None)
         self._remove_active_row(item_id)
         worker.deleteLater()
         thread.deleteLater()
