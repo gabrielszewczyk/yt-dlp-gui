@@ -55,7 +55,7 @@ app = BUNDLE(
     info_plist={
         "CFBundleName": "yt-dlp GUI",
         "CFBundleDisplayName": "yt-dlp GUI",
-        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleShortVersionString": "0.2.0",
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "11.0",
     },

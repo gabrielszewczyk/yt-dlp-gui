@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     # macOS runners are sometimes unavailable; still publish the Windows build.
     continue-on-error: true
     steps:
