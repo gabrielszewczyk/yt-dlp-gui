@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QUrl, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -48,7 +48,9 @@ from ..core.options import (
     VIDEO_CONTAINERS,
     VIDEO_QUALITIES,
 )
+from ..core.paths import data_file
 from ..core.presets import PresetStore
+from ..core.progress import overall_progress, queue_progress
 from ..core.queue import (
     STATUS_CANCELLED,
     STATUS_DONE,
@@ -92,6 +94,7 @@ class MainWindow(QMainWindow):
 
         # Active download workers: item id -> (thread, worker)
         self._workers: dict[str, tuple[QThread, DownloadWorker]] = {}
+        self._active_rows: dict[str, dict] = {}
 
         # Queue state
         self._queue = QueueManager.load()
@@ -378,18 +381,49 @@ class MainWindow(QMainWindow):
         net_grid.addWidget(self.rate_limit_edit, 2, 3)
         advanced_layout.addWidget(network_group)
 
-        # ---- Playlist ------------------------------------------------------
-        playlist_row = QHBoxLayout()
-        self.playlist_check = QCheckBox("Entire playlist")
+        # ---- Scope: single / playlist / channel ----------------------------
+        scope_row = QHBoxLayout()
+        scope_row.addWidget(QLabel("Scope:"))
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItem("Single item", "single")
+        self.scope_combo.addItem("Entire playlist", "playlist")
+        self.scope_combo.addItem("Entire channel", "channel")
+        self.scope_combo.currentIndexChanged.connect(self._on_scope_changed)
+        scope_row.addWidget(self.scope_combo)
+        scope_row.addWidget(QLabel("Items:"))
         self.playlist_items_edit = QLineEdit()
-        self.playlist_items_edit.setPlaceholderText("Items (e.g. 1-10), optional")
-        self.playlist_items_edit.setMaximumWidth(220)
+        self.playlist_items_edit.setPlaceholderText("e.g. 1-10 (optional)")
+        self.playlist_items_edit.setMaximumWidth(180)
         self.playlist_items_edit.setEnabled(False)
-        self.playlist_check.toggled.connect(self.playlist_items_edit.setEnabled)
-        playlist_row.addWidget(self.playlist_check)
-        playlist_row.addWidget(self.playlist_items_edit)
-        playlist_row.addStretch(1)
-        advanced_layout.addLayout(playlist_row)
+        scope_row.addWidget(self.playlist_items_edit)
+        scope_row.addStretch(1)
+        advanced_layout.addLayout(scope_row)
+
+        self.channel_group = QGroupBox("Channel options")
+        channel_grid = QGridLayout(self.channel_group)
+        channel_grid.setHorizontalSpacing(10)
+        channel_grid.setVerticalSpacing(8)
+        channel_grid.addWidget(QLabel("Max videos:"), 0, 0)
+        self.channel_limit_spin = QSpinBox()
+        self.channel_limit_spin.setRange(0, 100000)
+        self.channel_limit_spin.setSpecialValueText("All")
+        self.channel_limit_spin.setValue(0)
+        channel_grid.addWidget(self.channel_limit_spin, 0, 1)
+        channel_grid.addWidget(QLabel("Uploaded from:"), 0, 2)
+        self.channel_date_from_edit = QLineEdit()
+        self.channel_date_from_edit.setPlaceholderText("YYYY-MM-DD")
+        channel_grid.addWidget(self.channel_date_from_edit, 0, 3)
+        channel_grid.addWidget(QLabel("to:"), 0, 4)
+        self.channel_date_to_edit = QLineEdit()
+        self.channel_date_to_edit.setPlaceholderText("YYYY-MM-DD")
+        channel_grid.addWidget(self.channel_date_to_edit, 0, 5)
+        self.download_archive_check = QCheckBox("Skip already downloaded (archive)")
+        channel_grid.addWidget(self.download_archive_check, 1, 0, 1, 3)
+        self.lazy_playlist_check = QCheckBox("Lazy playlist (start immediately)")
+        self.lazy_playlist_check.setChecked(True)
+        channel_grid.addWidget(self.lazy_playlist_check, 1, 3, 1, 3)
+        self.channel_group.setVisible(False)
+        advanced_layout.addWidget(self.channel_group)
 
         # ---- Presets -------------------------------------------------------
         preset_row = QHBoxLayout()
@@ -470,6 +504,12 @@ class MainWindow(QMainWindow):
         queue_buttons.addWidget(self.clear_queue_btn)
         queue_layout.addLayout(queue_buttons)
         layout.addWidget(queue_group, 2)
+
+        self.active_group = QGroupBox("Active downloads")
+        self.active_layout = QVBoxLayout(self.active_group)
+        self.active_layout.setSpacing(6)
+        self.active_group.setVisible(False)
+        layout.addWidget(self.active_group)
 
         # ---- Progress / status ---------------------------------------------
         self.progress_bar = QProgressBar()
@@ -599,6 +639,17 @@ class MainWindow(QMainWindow):
         self.rate_limit_edit.setText(self._settings.rate_limit)
 
         self.parallel_spin.setValue(max(1, min(4, int(self._settings.parallel_downloads or 1))))
+
+        sidx = self.scope_combo.findData(self._settings.scope)
+        if sidx >= 0:
+            self.scope_combo.setCurrentIndex(sidx)
+        self.channel_limit_spin.setValue(max(0, int(self._settings.channel_max_videos or 0)))
+        self.channel_date_from_edit.setText(self._settings.channel_date_from)
+        self.channel_date_to_edit.setText(self._settings.channel_date_to)
+        self.download_archive_check.setChecked(bool(self._settings.download_archive))
+        self.lazy_playlist_check.setChecked(bool(self._settings.lazy_playlist))
+        self._on_scope_changed()
+
         self._update_audio_widgets()
 
     def _save_settings_from_ui(self) -> None:
@@ -634,6 +685,12 @@ class MainWindow(QMainWindow):
             download_dir_video=self._dir_choices.get("video", ""),
             download_dir_audio=self._dir_choices.get("audio", ""),
             parallel_downloads=int(self.parallel_spin.value()),
+            scope=str(self.scope_combo.currentData() or "single"),
+            channel_max_videos=int(self.channel_limit_spin.value()),
+            channel_date_from=self.channel_date_from_edit.text().strip(),
+            channel_date_to=self.channel_date_to_edit.text().strip(),
+            download_archive=self.download_archive_check.isChecked(),
+            lazy_playlist=self.lazy_playlist_check.isChecked(),
             last_preset=self.preset_combo.currentText() or "",
         )
         save_settings(self._settings)
@@ -829,6 +886,12 @@ class MainWindow(QMainWindow):
         self._maybe_probe_url()
 
     @Slot()
+    def _on_scope_changed(self) -> None:
+        scope = str(self.scope_combo.currentData() or "single")
+        self.playlist_items_edit.setEnabled(scope == "playlist")
+        self.channel_group.setVisible(scope == "channel")
+
+    @Slot()
     def _choose_folder(self) -> None:
         start = self.dir_edit.text().strip() or str(Path.home() / "Downloads")
         folder = QFileDialog.getExistingDirectory(self, "Choose download folder", start)
@@ -945,13 +1008,18 @@ class MainWindow(QMainWindow):
             "cookies_file": self.cookies_file_edit.text().strip(),
             "proxy": self.proxy_edit.text().strip(),
             "rate_limit": self.rate_limit_edit.text().strip(),
-            "playlist": self.playlist_check.isChecked(),
+            "scope": str(self.scope_combo.currentData() or "single"),
             "playlist_items": self.playlist_items_edit.text().strip(),
+            "channel_max_videos": int(self.channel_limit_spin.value()),
+            "channel_date_from": self.channel_date_from_edit.text().strip(),
+            "channel_date_to": self.channel_date_to_edit.text().strip(),
+            "download_archive": self.download_archive_check.isChecked(),
+            "lazy_playlist": self.lazy_playlist_check.isChecked(),
         }
 
     def _preset_options(self) -> dict:
         opts = self._current_options()
-        for key in ("output_dir", "ask_folder", "playlist", "playlist_items"):
+        for key in ("output_dir", "playlist_items"):
             opts.pop(key, None)
         return opts
 
@@ -985,8 +1053,17 @@ class MainWindow(QMainWindow):
             cookies_file=str(o.get("cookies_file") or ""),
             proxy=str(o.get("proxy") or ""),
             rate_limit=str(o.get("rate_limit") or ""),
-            playlist=bool(o.get("playlist")),
+            # "playlist" is the legacy key from older queue.json files.
+            scope=str(o.get("scope") or ("playlist" if o.get("playlist") else "single")),
             playlist_items=str(o.get("playlist_items") or "") or None,
+            channel_max_videos=int(o.get("channel_max_videos") or 0),
+            channel_date_from=str(o.get("channel_date_from") or ""),
+            channel_date_to=str(o.get("channel_date_to") or ""),
+            download_archive=bool(o.get("download_archive")),
+            download_archive_path=(
+                str(data_file("download-archive.txt")) if o.get("download_archive") else ""
+            ),
+            lazy_playlist=bool(o.get("lazy_playlist", True)),
         )
 
     @Slot()
@@ -1077,6 +1154,33 @@ class MainWindow(QMainWindow):
                 self.queue_table.selectRow(row)
                 return
 
+    @staticmethod
+    def _progress_text(item: QueueItem) -> str:
+        text = f"{item.progress:.0f}%"
+        if item.playlist_index and item.playlist_count:
+            text += f" ({item.playlist_index}/{item.playlist_count})"
+        return text
+
+    @staticmethod
+    def _status_color(item: QueueItem) -> QColor | None:
+        colors = {
+            STATUS_DONE: "#1a7f37",
+            STATUS_ERROR: "#b00020",
+            STATUS_CANCELLED: "#b35900",
+        }
+        color = colors.get(item.status)
+        return QColor(color) if color else None
+
+    def _make_status_cell(self, item: QueueItem) -> QTableWidgetItem:
+        status_text = _STATUS_LABELS.get(item.status, item.status)
+        status_cell = QTableWidgetItem(status_text)
+        if item.error:
+            status_cell.setToolTip(item.error)
+        color = self._status_color(item)
+        if color is not None:
+            status_cell.setForeground(color)
+        return status_cell
+
     def _refresh_queue_table(self) -> None:
         self.queue_table.setRowCount(len(self._queue.items))
         for row, item in enumerate(self._queue.items):
@@ -1088,16 +1192,8 @@ class MainWindow(QMainWindow):
 
             mode_cell = QTableWidgetItem(str(item.options.get("mode") or "video").capitalize())
             self.queue_table.setItem(row, 1, mode_cell)
-
-            status_text = _STATUS_LABELS.get(item.status, item.status)
-            if item.status == STATUS_ERROR and item.error:
-                status_text = "Error"
-            status_cell = QTableWidgetItem(status_text)
-            if item.error:
-                status_cell.setToolTip(item.error)
-            self.queue_table.setItem(row, 2, status_cell)
-
-            self.queue_table.setItem(row, 3, QTableWidgetItem(f"{item.progress:.0f}%"))
+            self.queue_table.setItem(row, 2, self._make_status_cell(item))
+            self.queue_table.setItem(row, 3, QTableWidgetItem(self._progress_text(item)))
 
         self._update_queue_buttons()
 
@@ -1110,12 +1206,10 @@ class MainWindow(QMainWindow):
             if cell is None or cell.data(Qt.UserRole) != item_id:
                 continue
             cell.setText(item.title or item.url)
-            status_cell = self.queue_table.item(row, 2)
-            if status_cell is not None:
-                status_cell.setText(_STATUS_LABELS.get(item.status, item.status))
+            self.queue_table.setItem(row, 2, self._make_status_cell(item))
             progress_cell = self.queue_table.item(row, 3)
             if progress_cell is not None:
-                progress_cell.setText(f"{item.progress:.0f}%")
+                progress_cell.setText(self._progress_text(item))
             return
 
     def _update_queue_buttons(self) -> None:
@@ -1222,9 +1316,10 @@ class MainWindow(QMainWindow):
         )
 
         self._workers[item.id] = (thread, worker)
+        self._add_active_row(item)
         self._append_log(f"Starting: {item.url}")
-        if req.playlist:
-            self._append_log("Playlist mode: downloading all matching items.")
+        if req.scope != "single":
+            self._append_log(f"Scope: {req.scope} – downloading all matching items.")
         thread.start()
 
     @Slot(str)
@@ -1236,14 +1331,22 @@ class MainWindow(QMainWindow):
         status = payload.get("status")
         percent = payload.get("percent")
         title = payload.get("title") or ""
+        playlist_index = payload.get("playlist_index")
+        n_entries = payload.get("n_entries")
+        pi = int(playlist_index) if isinstance(playlist_index, (int, float)) else None
+        nc = int(n_entries) if isinstance(n_entries, (int, float)) else None
+
+        overall: float | None = None
         if isinstance(percent, (int, float)):
-            self._queue.update_progress(item_id, float(percent), title)
+            overall = overall_progress(float(percent), pi, nc)
+            self._queue.update_progress(item_id, overall, title, pi, nc)
+            self._update_active_row(item_id, payload, overall)
         elif title:
             item = self._queue.find(item_id)
             if item is not None:
                 item.title = title
         self._update_queue_row(item_id)
-        self._update_aggregate_progress()
+        self._update_overall_progress()
 
         if status == "downloading":
             pct_s = f"{percent:.1f}%" if isinstance(percent, (int, float)) else "..."
@@ -1260,13 +1363,77 @@ class MainWindow(QMainWindow):
         elif status == "finished":
             self.status_label.setText("Download finished. Processing...")
 
-    def _update_aggregate_progress(self) -> None:
-        active = [self._queue.find(i) for i in self._workers]
-        items = [i for i in active if i is not None]
-        if not items:
+    def _update_overall_progress(self) -> None:
+        overall = queue_progress(self._queue.items)
+        self.progress_bar.setValue(int(max(0, min(100, round(overall)))))
+        active = len(self._workers)
+        if active:
+            self.setWindowTitle(f"yt-dlp GUI – {active} active ({overall:.0f}%)")
+        else:
+            self.setWindowTitle("yt-dlp GUI")
+
+    # ------------------------------------------------------------ active panel
+    def _add_active_row(self, item: QueueItem) -> None:
+        if item.id in self._active_rows:
             return
-        avg = sum(i.progress for i in items) / len(items)
-        self.progress_bar.setValue(int(max(0, min(100, round(avg)))))
+        container = QWidget()
+        vbox = QVBoxLayout(container)
+        vbox.setContentsMargins(0, 0, 0, 0)
+        vbox.setSpacing(2)
+
+        title = QLabel(item.title or item.url)
+        title.setStyleSheet("font-weight: 600;")
+        title.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        detail = QLabel("Starting...")
+        detail.setStyleSheet("color: #555;")
+        detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+        top = QHBoxLayout()
+        top.addWidget(title, 1)
+        top.addWidget(detail)
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setValue(0)
+        vbox.addLayout(top)
+        vbox.addWidget(bar)
+
+        self.active_layout.addWidget(container)
+        self._active_rows[item.id] = {
+            "widget": container,
+            "title": title,
+            "detail": detail,
+            "bar": bar,
+        }
+        self.active_group.setVisible(True)
+
+    def _update_active_row(self, item_id: str, payload: dict, overall: float) -> None:
+        row = self._active_rows.get(item_id)
+        item = self._queue.find(item_id)
+        if row is None or item is None:
+            return
+        row["title"].setText(item.title or item.url)
+        row["bar"].setValue(int(max(0, min(100, round(overall)))))
+
+        bits: list[str] = []
+        percent = payload.get("percent")
+        if isinstance(percent, (int, float)):
+            bits.append(f"{percent:.1f}%")
+        pi, nc = payload.get("playlist_index"), payload.get("n_entries")
+        if pi and nc:
+            bits.append(f"item {pi}/{nc}")
+        speed = payload.get("speed")
+        if isinstance(speed, (int, float)) and speed > 0:
+            bits.append(f"{speed / 1024 / 1024:.2f} MB/s")
+        eta = payload.get("eta")
+        if isinstance(eta, (int, float)) and eta >= 0:
+            bits.append(f"ETA {int(eta)}s")
+        row["detail"].setText(" • ".join(bits) or "Processing...")
+
+    def _remove_active_row(self, item_id: str) -> None:
+        row = self._active_rows.pop(item_id, None)
+        if row is not None:
+            row["widget"].deleteLater()
+        self.active_group.setVisible(bool(self._active_rows))
 
     @Slot(str, str)
     def _on_file_saved(self, item_id: str, path: str) -> None:
@@ -1306,10 +1473,11 @@ class MainWindow(QMainWindow):
 
     def _on_worker_thread_finished(self, item_id: str, thread: QThread, worker: DownloadWorker) -> None:
         self._workers.pop(item_id, None)
+        self._remove_active_row(item_id)
         worker.deleteLater()
         thread.deleteLater()
         self._refresh_ffmpeg_status()
-        self._update_aggregate_progress()
+        self._update_overall_progress()
         if self._queue_running:
             self._fill_worker_slots()
         else:
@@ -1318,7 +1486,7 @@ class MainWindow(QMainWindow):
                 self.status_label.setText("Stopped.")
 
     def _on_queue_idle(self) -> None:
-        self.progress_bar.setValue(100)
+        self._update_overall_progress()
         done = sum(1 for i in self._queue.items if i.status == STATUS_DONE)
         errors = sum(1 for i in self._queue.items if i.status == STATUS_ERROR)
         cancelled = sum(1 for i in self._queue.items if i.status == STATUS_CANCELLED)
@@ -1420,6 +1588,24 @@ class MainWindow(QMainWindow):
             idx = self.cookies_browser_combo.findData(str(options["cookies_from_browser"]))
             if idx >= 0:
                 self.cookies_browser_combo.setCurrentIndex(idx)
+
+        if "scope" in options:
+            idx = self.scope_combo.findData(str(options["scope"]))
+            if idx >= 0:
+                self.scope_combo.setCurrentIndex(idx)
+        if "channel_max_videos" in options:
+            self.channel_limit_spin.setValue(max(0, int(options["channel_max_videos"] or 0)))
+        for key, edit in (
+            ("channel_date_from", self.channel_date_from_edit),
+            ("channel_date_to", self.channel_date_to_edit),
+        ):
+            if key in options:
+                edit.setText(str(options[key]))
+        if "download_archive" in options:
+            self.download_archive_check.setChecked(bool(options["download_archive"]))
+        if "lazy_playlist" in options:
+            self.lazy_playlist_check.setChecked(bool(options["lazy_playlist"]))
+        self._on_scope_changed()
 
         self._update_audio_widgets()
 

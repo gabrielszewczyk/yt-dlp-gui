@@ -20,6 +20,12 @@ class AppSettings:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     folder_template: str = ""
     ask_folder: bool = False
+    scope: str = "single"
+    channel_max_videos: int = 0
+    channel_date_from: str = ""
+    channel_date_to: str = ""
+    download_archive: bool = False
+    lazy_playlist: bool = True
     video_container: str = "auto"
     audio_container: str = "m4a"
     audio_quality: str = "Best"
@@ -71,6 +77,12 @@ def load_settings() -> AppSettings:
         filename_template=text("filename_template", DEFAULT_FILENAME_TEMPLATE),
         folder_template=s.value("folder_template", "", type=str) or "",
         ask_folder=flag("ask_folder", False),
+        scope=text("scope", "single"),
+        channel_max_videos=int(s.value("channel_max_videos", 0, type=int) or 0),
+        channel_date_from=s.value("channel_date_from", "", type=str) or "",
+        channel_date_to=s.value("channel_date_to", "", type=str) or "",
+        download_archive=flag("download_archive", False),
+        lazy_playlist=flag("lazy_playlist", True),
         video_container=text("video_container", "auto"),
         audio_container=text("audio_container", "m4a"),
         audio_quality=text("audio_quality", "Best"),
@@ -106,6 +118,9 @@ def save_settings(settings: AppSettings) -> None:
         "filename_preset",
         "filename_template",
         "folder_template",
+        "scope",
+        "channel_date_from",
+        "channel_date_to",
         "video_container",
         "audio_container",
         "audio_quality",
@@ -133,5 +148,8 @@ def save_settings(settings: AppSettings) -> None:
         "sub_auto",
         "embed_thumbnail",
         "sponsorblock",
+        "download_archive",
+        "lazy_playlist",
     ):
         s.setValue(key, getattr(settings, key))
+    s.setValue("channel_max_videos", int(settings.channel_max_videos))

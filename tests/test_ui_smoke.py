@@ -42,6 +42,39 @@ class UiSmokeTest(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_active_download_row_updates(self):
+        from yt_dlp_gui.core.queue import QueueManager
+        from yt_dlp_gui.ui.main_window import MainWindow
+
+        window = MainWindow()
+        try:
+            window._queue = QueueManager()
+            window._queue.save = lambda path=None: None  # type: ignore[method-assign]
+            item = window._queue.add("https://example.com/v", {})
+            item.title = "Example video"
+            window._add_active_row(item)
+            self.assertFalse(window.active_group.isHidden())
+
+            window._update_active_row(
+                item.id,
+                {"percent": 50, "playlist_index": 2, "n_entries": 4, "speed": 1024 * 1024, "eta": 5},
+                37.5,
+            )
+            row = window._active_rows[item.id]
+            self.assertEqual(row["bar"].value(), 38)
+            self.assertIn("item 2/4", row["detail"].text())
+            self.assertIn("1.00 MB/s", row["detail"].text())
+
+            item.playlist_index, item.playlist_count = 2, 4
+            item.progress = 37.5
+            self.assertEqual(MainWindow._progress_text(item), "38% (2/4)")
+
+            window._remove_active_row(item.id)
+            self.assertNotIn(item.id, window._active_rows)
+            self.assertTrue(window.active_group.isHidden())
+        finally:
+            window.deleteLater()
+
     def test_parallel_scheduler_fills_slots(self):
         from yt_dlp_gui.core.queue import QueueManager
         from yt_dlp_gui.ui.main_window import MainWindow

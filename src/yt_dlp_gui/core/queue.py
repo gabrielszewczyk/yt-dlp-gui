@@ -18,6 +18,13 @@ STATUS_CANCELLED = "cancelled"
 FINISHED_STATUSES = {STATUS_DONE, STATUS_ERROR, STATUS_CANCELLED}
 
 
+def _optional_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass
 class QueueItem:
     id: str
@@ -27,6 +34,8 @@ class QueueItem:
     title: str = ""
     error: str = ""
     progress: float = 0.0
+    playlist_index: int | None = None
+    playlist_count: int | None = None
     added_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +47,8 @@ class QueueItem:
             "title": self.title,
             "error": self.error,
             "progress": self.progress,
+            "playlist_index": self.playlist_index,
+            "playlist_count": self.playlist_count,
             "added_at": self.added_at,
         }
 
@@ -54,6 +65,8 @@ class QueueItem:
             title=str(data.get("title") or ""),
             error=str(data.get("error") or ""),
             progress=float(data.get("progress") or 0.0),
+            playlist_index=_optional_int(data.get("playlist_index")),
+            playlist_count=_optional_int(data.get("playlist_count")),
             added_at=float(data.get("added_at") or time.time()),
         )
 
@@ -123,13 +136,24 @@ class QueueManager:
         if item:
             item.status = STATUS_CANCELLED
 
-    def update_progress(self, item_id: str, progress: float, title: str = "") -> None:
+    def update_progress(
+        self,
+        item_id: str,
+        progress: float,
+        title: str = "",
+        playlist_index: int | None = None,
+        playlist_count: int | None = None,
+    ) -> None:
         item = self.find(item_id)
         if item is None:
             return
         item.progress = max(0.0, min(100.0, float(progress)))
         if title:
             item.title = title
+        if playlist_index is not None:
+            item.playlist_index = playlist_index
+        if playlist_count is not None:
+            item.playlist_count = playlist_count
 
     def retry(self, item_id: str) -> bool:
         """Put a finished item back into the pending state."""

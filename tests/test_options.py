@@ -298,18 +298,80 @@ class TestBuildYdlOptions(unittest.TestCase):
     # -------------------------------------------------------------- playlists
     def test_playlist_disables_noplaylist(self):
         with tempfile.TemporaryDirectory() as td:
-            opts = build_ydl_options(self._req(td, playlist=True))
+            opts = build_ydl_options(self._req(td, scope="playlist"))
             self.assertFalse(opts["noplaylist"])
 
     def test_playlist_items_range(self):
         with tempfile.TemporaryDirectory() as td:
-            opts = build_ydl_options(self._req(td, playlist=True, playlist_items=" 1-10 "))
+            opts = build_ydl_options(self._req(td, scope="playlist", playlist_items=" 1-10 "))
             self.assertEqual(opts["playlist_items"], "1-10")
 
     def test_playlist_items_ignored_without_playlist(self):
         with tempfile.TemporaryDirectory() as td:
             opts = build_ydl_options(self._req(td, playlist_items="1-10"))
             self.assertNotIn("playlist_items", opts)
+
+    # ----------------------------------------------------------------- channel
+    def test_channel_scope_options(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, scope="channel"))
+            self.assertFalse(opts["noplaylist"])
+            self.assertTrue(opts["lazy_playlist"])
+            self.assertEqual(opts["ignoreerrors"], "only_download")
+
+    def test_channel_max_videos(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, scope="channel", channel_max_videos=5))
+            self.assertEqual(opts["playlist_items"], "1:5")
+
+    def test_channel_max_videos_overrides_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, scope="channel", channel_max_videos=3, playlist_items="5-10")
+            )
+            self.assertEqual(opts["playlist_items"], "1:3")
+
+    def test_lazy_playlist_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, scope="playlist", lazy_playlist=False))
+            self.assertNotIn("lazy_playlist", opts)
+
+    def test_channel_date_range(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, scope="channel", channel_date_from="2024-01-01", channel_date_to="2024-12-31")
+            )
+            daterange = opts["daterange"]
+            self.assertEqual(str(daterange.start), "2024-01-01")
+            self.assertEqual(str(daterange.end), "2024-12-31")
+
+    def test_date_range_ignored_outside_channel_scope(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, scope="playlist", channel_date_from="2024-01-01")
+            )
+            self.assertNotIn("daterange", opts)
+
+    def test_download_archive(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, download_archive=True, download_archive_path="/tmp/archive.txt")
+            )
+            self.assertEqual(opts["download_archive"], "/tmp/archive.txt")
+
+    def test_download_archive_without_path_is_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, download_archive=True))
+            self.assertNotIn("download_archive", opts)
+
+    def test_normalize_date_filter(self):
+        from yt_dlp_gui.core.options import normalize_date_filter
+
+        self.assertEqual(normalize_date_filter("2024-01-31"), "20240131")
+        self.assertEqual(normalize_date_filter("2024/01/31"), "20240131")
+        self.assertEqual(normalize_date_filter("20240131"), "20240131")
+        self.assertEqual(normalize_date_filter(""), "")
+        self.assertEqual(normalize_date_filter("2024-1"), "")
 
 
 if __name__ == "__main__":

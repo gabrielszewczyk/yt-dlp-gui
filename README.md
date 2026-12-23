@@ -6,7 +6,11 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
 
 - **Download queue** – add multiple URLs (or drag & drop them), run 1–4 downloads in parallel, retry/reorder/remove items, copy the current options onto selected items, clear finished ones. The queue is persisted between runs.
 - **Video or audio** – download video or extract audio.
-- **Playlists** – optionally download an entire playlist (with an optional item range like `1-10`).
+- **Playlists and channels** – download a single item, an entire playlist (with an optional item range like `1-10`), or an entire channel with:
+  - a max-video limit,
+  - an upload-date range,
+  - lazy playlist processing (starts immediately on huge channels),
+  - a download archive that skips videos you already downloaded.
 - **Output file options**
   - Video quality: Best / 2160p / 1440p / 1080p / 720p / 480p / 360p.
   - Video codec preference: Auto, H.264, H.265 (HEVC), VP9, AV1 (with automatic fallback).
@@ -28,7 +32,11 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
 - **Network options** – cookies from a browser or file, proxy, download rate limit.
 - **Presets** – built-in presets plus your own saved presets.
 - **History tab** – completed files with Open / Show in Finder actions.
-- **Progress and log** – percent, speed, ETA, playlist item (`item 3/25`), cancel/stop.
+- **Progress and log** – playlist-aware progress:
+  - per-download cards (title, progress bar, %, speed, ETA, `item 3/25`),
+  - whole-playlist/channel progress in each queue row,
+  - an overall queue progress bar and progress in the window title,
+  - cancel/stop and a full log.
 - **Settings window** – dependency status, managed ffmpeg download/update, yt-dlp version check/update and JavaScript runtime detection.
 - Remembers last-used settings.
 

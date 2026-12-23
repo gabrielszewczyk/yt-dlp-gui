@@ -77,8 +77,14 @@ class DownloadRequest:
     container: str = "auto"  # video: auto|mp4|mkv|webm ; audio: m4a|mp3|opus|flac|best
     audio_quality: str = "Best"  # "Best" | "128" | "192" | "320" (kbps)
     keep_original: bool = False  # audio mode: keep the original downloaded file
-    playlist: bool = False  # download the whole playlist instead of one item
+    scope: str = "single"  # single|playlist|channel
     playlist_items: str | None = None  # yt-dlp playlist range, e.g. "1-10"
+    channel_max_videos: int = 0  # 0 = all (channel scope)
+    channel_date_from: str = ""  # YYYY-MM-DD (channel scope)
+    channel_date_to: str = ""  # YYYY-MM-DD (channel scope)
+    download_archive: bool = False
+    download_archive_path: str = ""
+    lazy_playlist: bool = True
     video_codec: str = "auto"  # auto|h264|h265|vp9|av1
     embed_metadata: bool = False  # embed title/artist/etc. into the file (needs ffmpeg)
     # Save location / naming
@@ -125,6 +131,14 @@ def build_outtmpl(req: DownloadRequest) -> str:
     if folder:
         base = base / folder
     return str(base / template)
+
+
+def normalize_date_filter(value: str) -> str:
+    """Normalize YYYY-MM-DD / YYYY/MM/DD to yt-dlp's YYYYMMDD ('' when invalid)."""
+    digits = "".join(ch for ch in (value or "") if ch.isdigit())
+    if len(digits) == 8:
+        return digits
+    return ""
 
 
 def parse_rate_limit(value: str) -> int | None:
@@ -274,7 +288,7 @@ def build_ydl_options(
     opts: dict[str, Any] = {
         "outtmpl": {"default": outtmpl},
         "format": fmt,
-        "noplaylist": not req.playlist,
+        "noplaylist": (req.scope or "single") == "single",
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -322,8 +336,34 @@ def build_ydl_options(
     # SSL CA bundle + JS runtime (needed by current YouTube extraction).
     opts.update(base_network_options())
 
-    if req.playlist and (req.playlist_items or "").strip():
-        opts["playlist_items"] = req.playlist_items.strip()
+    scope = (req.scope or "single").strip().lower()
+    if scope not in {"single", "playlist", "channel"}:
+        scope = "single"
+
+    if scope != "single":
+        if req.lazy_playlist:
+            opts["lazy_playlist"] = True
+        items = ""
+        if scope == "channel" and int(req.channel_max_videos or 0) > 0:
+            items = f"1:{int(req.channel_max_videos)}"
+        elif (req.playlist_items or "").strip():
+            items = req.playlist_items.strip()
+        if items:
+            opts["playlist_items"] = items
+
+    if scope == "channel":
+        # Keep going when individual videos fail, and tolerate partial downloads.
+        opts["ignoreerrors"] = "only_download"
+
+    date_from = normalize_date_filter(req.channel_date_from)
+    date_to = normalize_date_filter(req.channel_date_to)
+    if scope == "channel" and (date_from or date_to):
+        from yt_dlp.utils import DateRange
+
+        opts["daterange"] = DateRange(date_from or None, date_to or None)
+
+    if req.download_archive and req.download_archive_path:
+        opts["download_archive"] = req.download_archive_path
 
     # Network / access options
     if req.cookies_file:
