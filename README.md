@@ -1,6 +1,6 @@
 # yt-dlp-gui
 
-A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp), built with Python + PySide6.
+A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS and Windows**, built with Python + PySide6.
 
 ## Features
 
@@ -25,10 +25,12 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 
 ## Requirements
 
-- macOS (primary target; the code is mostly portable)
+- macOS or Windows (Linux should mostly work but is not officially tested)
 - Python 3.10+ (tested with 3.12 and 3.14)
-- `ffmpeg`/`ffprobe` for audio extraction and some video merges
-  - The app can download a managed copy into `~/Library/Application Support/yt-dlp-gui/bin/`
+- `ffmpeg`/`ffprobe` for audio extraction, metadata embedding and some video merges
+  - The app can download a managed copy:
+    - macOS: `~/Library/Application Support/yt-dlp-gui/bin/`
+    - Windows: `%LOCALAPPDATA%\yt-dlp-gui\bin\`
 - A JavaScript runtime for current YouTube extraction (`node`, `deno`, `bun` or `quickjs` on PATH – auto-detected)
 
 ## Development setup
@@ -37,7 +39,12 @@ A simple macOS-first desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp
 git clone <repo-url> yt-dlp-gui
 cd yt-dlp-gui
 python3 -m venv .venv
+
+# macOS / Linux
 source .venv/bin/activate
+# Windows (PowerShell)
+# .venv\Scripts\Activate.ps1
+
 pip install -U pip
 pip install -e ".[dev]"
 ```
@@ -57,11 +64,20 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 ruff check src tests scripts
 ```
 
-## Build the macOS app
+## Build desktop apps
+
+**macOS**
 
 ```bash
-./scripts/build_macos.sh          # -> dist/yt-dlp-gui.app (ad-hoc signed)
-MAKE_DMG=1 ./scripts/build_macos.sh  # also creates dist/yt-dlp-gui.dmg
+./scripts/build_macos.sh            # -> dist/yt-dlp-gui.app (ad-hoc signed)
+MAKE_DMG=1 ./scripts/build_macos.sh # also creates dist/yt-dlp-gui.dmg
+```
+
+**Windows** (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
+# -> dist\yt-dlp-gui\yt-dlp-gui.exe
 ```
 
 The icon is generated from `assets/icon-1024.png` (redraw with
@@ -73,7 +89,8 @@ The icon is generated from `assets/icon-1024.png` (redraw with
 
 ## Data locations
 
-- App data: `~/Library/Application Support/yt-dlp-gui/`
+- App data (macOS): `~/Library/Application Support/yt-dlp-gui/`
+- App data (Windows): `%LOCALAPPDATA%\yt-dlp-gui\`
   - `queue.json` – pending/finished queue items
   - `history.json` – completed downloads
   - `presets.json` – user presets
@@ -110,6 +127,7 @@ tests/                   # unittest suite
 - **YouTube 403 / missing formats** – install a JavaScript runtime (Node is auto-detected) and keep `yt-dlp` up to date.
 - **Audio downloads do nothing** – ffmpeg is required. Open **Settings...** and install the managed copy.
 - **`ffmpeg` quarantined by macOS** – the app removes the quarantine attribute on install; if it still fails, run `xattr -dr com.apple.quarantine ~/Library/Application\ Support/yt-dlp-gui/bin/ffmpeg`.
+- **Windows: ffmpeg not found** – open **Settings...** and use *Download / Update FFmpeg*; it fetches a static build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
 
 ## License
 

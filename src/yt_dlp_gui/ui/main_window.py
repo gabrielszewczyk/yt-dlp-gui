@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -69,7 +70,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("yt-dlp GUI")
-        self.resize(920, 760)
+        self.resize(900, 680)
 
         self._settings = load_settings()
         self._container_choices = {
@@ -159,7 +160,29 @@ class MainWindow(QMainWindow):
         self.browse_btn = QPushButton("Browse...")
         self.browse_btn.clicked.connect(self._choose_folder)
         grid.addWidget(self.browse_btn, 1, 3)
+        self.open_folder_btn = QPushButton("Open")
+        self.open_folder_btn.setToolTip("Open the download folder")
+        self.open_folder_btn.clicked.connect(self._open_output_folder)
+        grid.addWidget(self.open_folder_btn, 1, 4)
         layout.addLayout(grid)
+
+        # Advanced options are collapsed by default to keep the window simple.
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText("Advanced options")
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setChecked(False)
+        self.advanced_toggle.setArrowType(Qt.RightArrow)
+        self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.advanced_toggle.toggled.connect(self._toggle_advanced)
+        layout.addWidget(self.advanced_toggle, 0, Qt.AlignLeft)
+
+        advanced = QWidget()
+        advanced_layout = QVBoxLayout(advanced)
+        advanced_layout.setContentsMargins(0, 0, 0, 0)
+        advanced_layout.setSpacing(8)
+        self.advanced_widget = advanced
+        layout.addWidget(advanced)
+        advanced.setVisible(False)
 
         # Output file options
         output_group = QGroupBox("Output file")
@@ -225,7 +248,7 @@ class MainWindow(QMainWindow):
         )
         out_grid.addWidget(self.embed_metadata_check, 2, 4)
 
-        layout.addWidget(output_group)
+        advanced_layout.addWidget(output_group)
 
         # Playlist options
         playlist_row = QHBoxLayout()
@@ -238,7 +261,7 @@ class MainWindow(QMainWindow):
         playlist_row.addWidget(self.playlist_check)
         playlist_row.addWidget(self.playlist_items_edit)
         playlist_row.addStretch(1)
-        layout.addLayout(playlist_row)
+        advanced_layout.addLayout(playlist_row)
 
         # Presets
         preset_row = QHBoxLayout()
@@ -254,7 +277,7 @@ class MainWindow(QMainWindow):
         preset_row.addWidget(self.apply_preset_btn)
         preset_row.addWidget(self.save_preset_btn)
         preset_row.addWidget(self.delete_preset_btn)
-        layout.addLayout(preset_row)
+        advanced_layout.addLayout(preset_row)
 
         # Queue
         queue_group = QGroupBox("Queue")
@@ -310,19 +333,21 @@ class MainWindow(QMainWindow):
         self.log_view.setPlaceholderText("Download log will appear here.")
         self.log_view.setMaximumBlockCount(2000)
         log_row.addWidget(self.log_view, 1)
-        layout.addLayout(log_row, 2)
+        layout.addLayout(log_row, 1)
 
         settings_row = QHBoxLayout()
-        self.open_folder_btn = QPushButton("Open Folder")
-        self.open_folder_btn.clicked.connect(self._open_output_folder)
         self.settings_btn = QPushButton("Settings...")
         self.settings_btn.clicked.connect(self._open_settings)
         settings_row.addStretch(1)
-        settings_row.addWidget(self.open_folder_btn)
         settings_row.addWidget(self.settings_btn)
         layout.addLayout(settings_row)
 
         return tab
+
+    @Slot(bool)
+    def _toggle_advanced(self, expanded: bool) -> None:
+        self.advanced_widget.setVisible(expanded)
+        self.advanced_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
 
     def _build_history_tab(self) -> QWidget:
         tab = QWidget()
@@ -569,12 +594,11 @@ class MainWindow(QMainWindow):
     def _refresh_ffmpeg_status(self) -> None:
         status = find_ffmpeg()
         if status.ffmpeg_path:
-            self.ffmpeg_label.setText(f"ffmpeg: found ({status.source}) — {status.ffmpeg_path}")
+            self.ffmpeg_label.setText(f"ffmpeg: found ({status.source})")
+            self.ffmpeg_label.setToolTip(status.ffmpeg_path)
         else:
-            self.ffmpeg_label.setText(
-                f"ffmpeg: not found (required for audio). Manage it in Settings... "
-                f"Managed dir: {status.managed_dir}"
-            )
+            self.ffmpeg_label.setText("ffmpeg: not installed – required for audio and metadata (Settings...)")
+            self.ffmpeg_label.setToolTip(f"Managed install folder: {status.managed_dir}")
 
     def _resolve_ffmpeg_location(self) -> str | None:
         status = find_ffmpeg()
@@ -1110,6 +1134,8 @@ class MainWindow(QMainWindow):
             p = Path(path)
             if platform.system() == "Darwin" and p.exists():
                 subprocess.run(["open", "-R", str(p)], check=False)
+            elif platform.system() == "Windows" and p.exists():
+                subprocess.run(["explorer", "/select,", str(p)], check=False)
             else:
                 folder = p.parent if p.parent.exists() else Path.home()
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))

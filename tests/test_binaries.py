@@ -1,3 +1,5 @@
+import os
+import platform
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,10 +12,10 @@ class TestFindFfmpeg(unittest.TestCase):
     def test_prefers_managed_install(self):
         with tempfile.TemporaryDirectory() as td:
             bin_dir = Path(td)
-            ffmpeg = bin_dir / "ffmpeg"
+            ffmpeg = bin_dir / binaries._exe("ffmpeg")
             ffmpeg.write_text("#!/bin/sh\nexit 0\n")
             ffmpeg.chmod(0o755)
-            ffprobe = bin_dir / "ffprobe"
+            ffprobe = bin_dir / binaries._exe("ffprobe")
             ffprobe.write_text("#!/bin/sh\nexit 0\n")
             ffprobe.chmod(0o755)
 
@@ -60,6 +62,7 @@ class TestFindFfmpeg(unittest.TestCase):
 
 
 class TestVerifyFfmpeg(unittest.TestCase):
+    @unittest.skipIf(platform.system() == "Windows", "uses a POSIX shell script")
     def test_verify_ok(self):
         with tempfile.TemporaryDirectory() as td:
             script = Path(td) / "ffmpeg"
@@ -74,6 +77,7 @@ class TestVerifyFfmpeg(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(msg)
 
+    @unittest.skipIf(platform.system() == "Windows", "uses a POSIX shell script")
     def test_verify_nonzero_exit(self):
         with tempfile.TemporaryDirectory() as td:
             script = Path(td) / "ffmpeg"
@@ -110,6 +114,42 @@ class TestHelpers(unittest.TestCase):
 
     def test_app_support_dir_is_absolute(self):
         self.assertTrue(binaries.app_support_dir().is_absolute())
+
+
+class TestPlatformHelpers(unittest.TestCase):
+    def test_exe_suffix(self):
+        with mock.patch.object(binaries.platform, "system", return_value="Windows"):
+            self.assertEqual(binaries._exe("ffmpeg"), "ffmpeg.exe")
+        with mock.patch.object(binaries.platform, "system", return_value="Darwin"):
+            self.assertEqual(binaries._exe("ffmpeg"), "ffmpeg")
+
+    def test_windows_app_support_dir_uses_localappdata(self):
+        with mock.patch.object(binaries.platform, "system", return_value="Windows"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Users\tester\AppData\Local"}):
+            self.assertEqual(
+                binaries.app_support_dir(),
+                Path(r"C:\Users\tester\AppData\Local") / "yt-dlp-gui",
+            )
+
+    def test_windows_download_url(self):
+        with mock.patch.object(binaries.platform, "system", return_value="Windows"), \
+                mock.patch.object(binaries.platform, "machine", return_value="AMD64"):
+            urls = binaries._ffmpeg_download_urls()
+            self.assertEqual(len(urls), 1)
+            self.assertTrue(urls[0].endswith("ffmpeg-master-latest-win64-gpl.zip"))
+
+    def test_windows_managed_binary_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            bin_dir = Path(td)
+            exe = bin_dir / "ffmpeg.exe"
+            exe.write_text("x")
+            exe.chmod(0o755)
+            with mock.patch.object(binaries.platform, "system", return_value="Windows"), \
+                    mock.patch.object(binaries, "managed_bin_dir", return_value=bin_dir), \
+                    mock.patch.object(binaries, "_which", return_value=None):
+                status = binaries.find_ffmpeg()
+            self.assertEqual(status.source, "managed")
+            self.assertEqual(status.ffmpeg_path, str(exe))
 
 
 if __name__ == "__main__":

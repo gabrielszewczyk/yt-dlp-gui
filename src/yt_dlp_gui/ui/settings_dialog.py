@@ -129,10 +129,10 @@ class SettingsDialog(QDialog):
             self.ffmpeg_status_label.setStyleSheet("color: #b00020;")
             self.ffmpeg_path_label.setText("Install it below, or install it yourself and make sure it is on PATH.")
 
-        can_install = platform.system() == "Darwin"
+        can_install = platform.system() in {"Darwin", "Windows"}
         self.install_btn.setEnabled(can_install and self._thread is None)
         if not can_install:
-            self.install_btn.setToolTip("Automatic download is currently implemented for macOS only.")
+            self.install_btn.setToolTip("Automatic download is currently implemented for macOS and Windows only.")
 
         self.python_label.setText(f"Python: {platform.python_version()} ({platform.python_implementation()})")
         self.platform_label.setText(f"Platform: {platform.platform()}")
@@ -149,11 +149,11 @@ class SettingsDialog(QDialog):
         if self._thread is not None:
             return
 
-        if platform.system() != "Darwin":
+        if platform.system() not in {"Darwin", "Windows"}:
             QMessageBox.information(
                 self,
                 "Not supported",
-                "Automatic ffmpeg download is currently implemented for macOS only.\n\n"
+                "Automatic ffmpeg download is currently implemented for macOS and Windows only.\n\n"
                 "Please install ffmpeg manually and make sure it is on PATH.",
             )
             return

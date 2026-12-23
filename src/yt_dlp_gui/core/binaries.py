@@ -42,6 +42,11 @@ def managed_bin_dir() -> Path:
     return d
 
 
+def _exe(name: str) -> str:
+    """Executable filename for the current platform (ffmpeg -> ffmpeg.exe on Windows)."""
+    return f"{name}.exe" if platform.system() == "Windows" else name
+
+
 def _is_executable_file(p: Path) -> bool:
     return p.is_file() and os.access(str(p), os.X_OK)
 
@@ -52,8 +57,8 @@ def _which(name: str) -> str | None:
 
 def find_ffmpeg() -> BinaryStatus:
     bin_dir = managed_bin_dir()
-    managed_ffmpeg = bin_dir / "ffmpeg"
-    managed_ffprobe = bin_dir / "ffprobe"
+    managed_ffmpeg = bin_dir / _exe("ffmpeg")
+    managed_ffprobe = bin_dir / _exe("ffprobe")
     if _is_executable_file(managed_ffmpeg):
         ffprobe = str(managed_ffprobe) if _is_executable_file(managed_ffprobe) else _which("ffprobe")
         return BinaryStatus(str(managed_ffmpeg), ffprobe, "managed", str(bin_dir))
@@ -164,7 +169,10 @@ def _extract_archive(archive: Path, dest_dir: Path) -> None:
     if name.endswith((".tar.xz", ".tar.gz", ".tgz", ".tar")):
         mode = "r:*"
         with tarfile.open(archive, mode) as tf:
-            tf.extractall(dest_dir)  # noqa: S202 trusted source in this context; paths are from archive
+            try:
+                tf.extractall(dest_dir, filter="data")
+            except TypeError:  # Python < 3.12 has no filter argument
+                tf.extractall(dest_dir)  # noqa: S202 trusted source in this context
         return
     raise RuntimeError(f"Unsupported archive format: {archive.name}")
 
@@ -182,20 +190,28 @@ def _find_binary_in_tree(root: Path, name: str) -> Path | None:
     return candidates[0]
 
 
-def _macos_ffmpeg_download_urls() -> list[str]:
-    # Reputable community builds of static ffmpeg for macOS.
-    # We try a couple of common archive variants for robustness.
+def _ffmpeg_download_urls() -> list[str]:
+    """Reputable static ffmpeg builds for the current platform."""
+    system = platform.system()
     arch = platform.machine().lower()
-    if arch in {"arm64", "aarch64"}:
+    if system == "Darwin":
+        # Community builds of static ffmpeg for macOS (zip and tar variants).
+        if arch in {"arm64", "aarch64"}:
+            return [
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
+                "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.tar.xz",
+            ]
         return [
-            "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
-            "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.tar.xz",
+            "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
+            "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.tar.xz",
         ]
-    # Intel
-    return [
-        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
-        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.tar.xz",
-    ]
+    if system == "Windows":
+        # BtbN's FFmpeg-Builds: well-known static Windows builds (GPL).
+        suffix = "winarm64" if arch in {"arm64", "aarch64"} else "win64"
+        return [
+            f"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-{suffix}-gpl.zip",
+        ]
+    return []
 
 
 def ensure_managed_ffmpeg(
@@ -207,14 +223,17 @@ def ensure_managed_ffmpeg(
     Download and install ffmpeg/ffprobe into the app support bin dir (macOS-first).
     Raises RuntimeError on failure.
     """
-    if platform.system() != "Darwin":
-        raise RuntimeError("Automatic ffmpeg download is currently implemented for macOS only. Install ffmpeg and ensure it's on PATH.")
+    if platform.system() not in {"Darwin", "Windows"}:
+        raise RuntimeError(
+            "Automatic ffmpeg download is currently implemented for macOS and Windows only. "
+            "Install ffmpeg and ensure it's on PATH."
+        )
 
     bin_dir = managed_bin_dir()
-    target_ffmpeg = bin_dir / "ffmpeg"
-    target_ffprobe = bin_dir / "ffprobe"
+    target_ffmpeg = bin_dir / _exe("ffmpeg")
+    target_ffprobe = bin_dir / _exe("ffprobe")
 
-    urls = _macos_ffmpeg_download_urls()
+    urls = _ffmpeg_download_urls()
     last_err: Exception | None = None
 
     def log(msg: str) -> None:
@@ -234,8 +253,8 @@ def ensure_managed_ffmpeg(
                 log("Extracting ffmpeg archive...")
                 _extract_archive(archive, extract_dir)
 
-                ffmpeg_src = _find_binary_in_tree(extract_dir, "ffmpeg")
-                ffprobe_src = _find_binary_in_tree(extract_dir, "ffprobe")
+                ffmpeg_src = _find_binary_in_tree(extract_dir, _exe("ffmpeg"))
+                ffprobe_src = _find_binary_in_tree(extract_dir, _exe("ffprobe"))
                 if not ffmpeg_src:
                     raise RuntimeError("Downloaded archive did not contain an ffmpeg binary.")
 
