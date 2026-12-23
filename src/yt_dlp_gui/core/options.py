@@ -26,6 +26,15 @@ FILENAME_PRESETS: dict[str, str] = {
     ),
 }
 
+# Folder templates sort files into subfolders below the chosen output directory.
+FOLDER_PRESETS: dict[str, str] = {
+    "None": "",
+    "Channel": "%(channel,uploader).100s",
+    "Channel / Year": "%(channel,uploader).100s/%(upload_date>%Y)s",
+    "Playlist": "%(playlist_title,playlist_id,channel).100s",
+    "Date": "%(upload_date>%Y-%m-%d)s",
+}
+
 VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm")
 VIDEO_QUALITIES = ("Best", "2160p", "1440p", "1080p", "720p", "480p", "360p")
 VIDEO_CODECS = ("auto", "h264", "h265", "vp9", "av1")
@@ -39,6 +48,21 @@ VIDEO_CODEC_FILTERS: dict[str, str] = {
 
 AUDIO_CONTAINERS = ("m4a", "mp3", "opus", "flac", "wav", "best")
 AUDIO_QUALITIES = ("Best", "128", "192", "320")
+
+# Browser cookie sources supported by yt-dlp (empty = don't read cookies).
+BROWSERS = ("", "safari", "chrome", "firefox", "edge", "brave", "chromium", "opera", "vivaldi")
+
+SPONSORBLOCK_CATEGORIES = (
+    "sponsor",
+    "intro",
+    "outro",
+    "selfpromo",
+    "preview",
+    "filler",
+    "interaction",
+    "music_offtopic",
+)
+SPONSORBLOCK_ACTIONS = ("remove", "mark")
 
 
 @dataclass
@@ -57,6 +81,23 @@ class DownloadRequest:
     playlist_items: str | None = None  # yt-dlp playlist range, e.g. "1-10"
     video_codec: str = "auto"  # auto|h264|h265|vp9|av1
     embed_metadata: bool = False  # embed title/artist/etc. into the file (needs ffmpeg)
+    # Save location / naming
+    folder_template: str = ""  # optional subfolders, e.g. "%(uploader)s/%(upload_date>%Y)s"
+    # Extras
+    write_subs: bool = False  # save subtitle files next to the media
+    embed_subs: bool = False  # mux subtitles into the media container
+    sub_langs: str = "en"  # comma separated, or "all"
+    sub_auto: bool = True  # include auto-generated subtitles
+    embed_thumbnail: bool = False
+    sponsorblock: bool = False
+    sponsorblock_categories: str = "sponsor"  # comma separated
+    sponsorblock_action: str = "remove"  # remove|mark
+    # Network
+    cookies_from_browser: str = ""  # "", safari, chrome, firefox, edge, brave, ...
+    cookies_profile: str = ""
+    cookies_file: str = ""
+    proxy: str = ""
+    rate_limit: str = ""  # e.g. "2M" or bytes/sec
 
 
 def video_format_selector(quality: str, codec: str) -> str:
@@ -79,7 +120,28 @@ def build_outtmpl(req: DownloadRequest) -> str:
     template = (req.filename_template or "").strip() or DEFAULT_FILENAME_TEMPLATE
     if "%(ext)" not in template:
         template = f"{template}.%(ext)s"
-    return str(Path(req.output_dir).expanduser() / template)
+    base = Path(req.output_dir).expanduser()
+    folder = (req.folder_template or "").strip().lstrip("/\\")
+    if folder:
+        base = base / folder
+    return str(base / template)
+
+
+def parse_rate_limit(value: str) -> int | None:
+    """Parse a rate limit such as '500K'/'2M' into bytes per second."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        from yt_dlp.utils import parse_bytes
+
+        return parse_bytes(value)
+    except Exception:
+        return None
 
 
 def _default_ca_bundle() -> str | None:
@@ -117,7 +179,7 @@ def _default_ca_bundle() -> str | None:
     return None
 
 
-def _detect_js_runtimes() -> dict[str, dict[str, Any]]:
+def detect_js_runtimes() -> dict[str, dict[str, Any]]:
     """Detect a local JS runtime and enable yt-dlp's EJS support.
 
     YouTube extraction/download without a JS runtime is deprecated and can produce
@@ -144,7 +206,7 @@ def base_network_options() -> dict[str, Any]:
         # Internal marker consumed by workers to set SSL env vars for this process.
         opts["_ca_bundle"] = cafile
 
-    runtimes = _detect_js_runtimes()
+    runtimes = detect_js_runtimes()
     if runtimes:
         opts["js_runtimes"] = runtimes
         # Allow yt-dlp to fetch the EJS challenge solver script when needed.
@@ -222,9 +284,36 @@ def build_ydl_options(
         "socket_timeout": 30,
     }
 
+    # --- Subtitles ---------------------------------------------------
+    if req.write_subs or req.embed_subs:
+        langs = [x.strip() for x in (req.sub_langs or "").replace(" ", ",").split(",") if x.strip()] or ["en"]
+        opts["writesubtitles"] = True
+        opts["writeautomaticsub"] = bool(req.sub_auto)
+        opts["subtitleslangs"] = langs
+        opts["subtitlesformat"] = "srt/best"
+    if req.embed_subs:
+        postprocessors.append({"key": "FFmpegEmbedSubtitle", "already_have_subtitle": bool(req.write_subs)})
+
+    # --- SponsorBlock (before metadata so chapters reflect the final file)
+    sb_categories = {c.strip() for c in (req.sponsorblock_categories or "").split(",") if c.strip()}
+    if req.sponsorblock and sb_categories:
+        postprocessors.append({"key": "SponsorBlock", "categories": sb_categories, "when": "after_filter"})
+        postprocessors.append(
+            {
+                "key": "ModifyChapters",
+                "remove_sponsor_segments": sb_categories if req.sponsorblock_action == "remove" else set(),
+                "sponsorblock_chapter_title": "SponsorBlock: %(category)s",
+            }
+        )
+
+    # --- Metadata (after any extraction/merge/chapter edits) ---------
     if req.embed_metadata:
-        # Works for both audio and video (runs after any extraction/merge).
         postprocessors.append({"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": True})
+
+    # --- Thumbnail ----------------------------------------------------
+    if req.embed_thumbnail:
+        opts["writethumbnail"] = True
+        postprocessors.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
 
     has_extract_audio = any(pp.get("key") == "FFmpegExtractAudio" for pp in postprocessors)
     if req.mode == "audio" and req.keep_original and has_extract_audio:
@@ -235,6 +324,22 @@ def build_ydl_options(
 
     if req.playlist and (req.playlist_items or "").strip():
         opts["playlist_items"] = req.playlist_items.strip()
+
+    # Network / access options
+    if req.cookies_file:
+        opts["cookiefile"] = req.cookies_file
+    elif req.cookies_from_browser:
+        opts["cookiesfrombrowser"] = (
+            req.cookies_from_browser.lower(),
+            (req.cookies_profile or None),
+            None,
+            None,
+        )
+    if req.proxy:
+        opts["proxy"] = req.proxy
+    rate = parse_rate_limit(req.rate_limit)
+    if rate:
+        opts["ratelimit"] = rate
 
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]

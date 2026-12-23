@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import platform
+import sys
 from pathlib import Path
 
+import yt_dlp
 from PySide6.QtCore import Qt, QThread, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -19,7 +21,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.binaries import find_ffmpeg, verify_ffmpeg
+from ..core.options import detect_js_runtimes
 from .ffmpeg_install import FfmpegInstallWorker
+from .ytdlp_update import YtDlpWorker
 
 
 class SettingsDialog(QDialog):
@@ -32,6 +36,8 @@ class SettingsDialog(QDialog):
 
         self._thread: QThread | None = None
         self._worker: FfmpegInstallWorker | None = None
+        self._ytdlp_thread: QThread | None = None
+        self._ytdlp_worker: YtDlpWorker | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
@@ -88,6 +94,43 @@ class SettingsDialog(QDialog):
 
         root.addWidget(ff_group, 1)
 
+        # --- yt-dlp group ---------------------------------------------------
+        ytdlp_group = QGroupBox("yt-dlp")
+        ytdlp_layout = QVBoxLayout(ytdlp_group)
+        ytdlp_layout.setSpacing(8)
+
+        self.ytdlp_version_label = QLabel(f"Installed: {yt_dlp.version.__version__}")
+        self.ytdlp_version_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        ytdlp_layout.addWidget(self.ytdlp_version_label)
+
+        self.ytdlp_latest_label = QLabel("Latest: not checked")
+        self.ytdlp_latest_label.setStyleSheet("color: #555;")
+        ytdlp_layout.addWidget(self.ytdlp_latest_label)
+
+        self.js_runtime_label = QLabel("")
+        self.js_runtime_label.setStyleSheet("color: #555;")
+        self.js_runtime_label.setWordWrap(True)
+        ytdlp_layout.addWidget(self.js_runtime_label)
+
+        ytdlp_buttons = QHBoxLayout()
+        self.check_ytdlp_btn = QPushButton("Check for updates")
+        self.check_ytdlp_btn.clicked.connect(self._check_ytdlp)
+        self.update_ytdlp_btn = QPushButton("Update yt-dlp")
+        self.update_ytdlp_btn.clicked.connect(self._update_ytdlp)
+        ytdlp_buttons.addWidget(self.check_ytdlp_btn)
+        ytdlp_buttons.addWidget(self.update_ytdlp_btn)
+        ytdlp_buttons.addStretch(1)
+        ytdlp_layout.addLayout(ytdlp_buttons)
+
+        self.ytdlp_log = QPlainTextEdit()
+        self.ytdlp_log.setReadOnly(True)
+        self.ytdlp_log.setMaximumBlockCount(500)
+        self.ytdlp_log.setPlaceholderText("yt-dlp update log")
+        self.ytdlp_log.setVisible(False)
+        ytdlp_layout.addWidget(self.ytdlp_log)
+
+        root.addWidget(ytdlp_group)
+
         # --- info group ---------------------------------------------------
         info_group = QGroupBox("Environment")
         info_layout = QVBoxLayout(info_group)
@@ -134,6 +177,21 @@ class SettingsDialog(QDialog):
         if not can_install:
             self.install_btn.setToolTip("Automatic download is currently implemented for macOS and Windows only.")
 
+        runtimes = detect_js_runtimes()
+        if runtimes:
+            self.js_runtime_label.setText(f"JavaScript runtime: {', '.join(runtimes)}")
+        else:
+            self.js_runtime_label.setText(
+                "JavaScript runtime: not found – YouTube extraction may fail (install Node or Deno)"
+            )
+
+        frozen = bool(getattr(sys, "frozen", False))
+        self.update_ytdlp_btn.setEnabled(not frozen and self._ytdlp_thread is None)
+        if frozen:
+            self.update_ytdlp_btn.setToolTip(
+                "Packaged build – download a newer release of the app instead of updating yt-dlp."
+            )
+
         self.python_label.setText(f"Python: {platform.python_version()} ({platform.python_implementation()})")
         self.platform_label.setText(f"Platform: {platform.platform()}")
 
@@ -142,6 +200,61 @@ class SettingsDialog(QDialog):
         p = Path(find_ffmpeg().managed_dir)
         p.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.resolve())))
+
+    # ------------------------------------------------------------------ yt-dlp
+    @Slot()
+    def _check_ytdlp(self) -> None:
+        self._start_ytdlp_worker("check")
+
+    @Slot()
+    def _update_ytdlp(self) -> None:
+        self._start_ytdlp_worker("update")
+
+    def _start_ytdlp_worker(self, action: str) -> None:
+        if self._ytdlp_thread is not None:
+            return
+        self.check_ytdlp_btn.setEnabled(False)
+        self.update_ytdlp_btn.setEnabled(False)
+        self.ytdlp_log.setVisible(True)
+        self.ytdlp_log.clear()
+
+        self._ytdlp_thread = QThread(self)
+        self._ytdlp_worker = YtDlpWorker(action)
+        self._ytdlp_worker.moveToThread(self._ytdlp_thread)
+        self._ytdlp_thread.started.connect(self._ytdlp_worker.run)
+        self._ytdlp_worker.log.connect(self.ytdlp_log.appendPlainText)
+        self._ytdlp_worker.check_result.connect(self._on_ytdlp_check_result)
+        self._ytdlp_worker.finished.connect(self._on_ytdlp_finished)
+        self._ytdlp_thread.start()
+
+    @Slot(str, str)
+    def _on_ytdlp_check_result(self, current: str, latest: str) -> None:
+        if not latest:
+            self.ytdlp_latest_label.setText("Latest: could not determine")
+        elif latest == current:
+            self.ytdlp_latest_label.setText(f"Latest: {latest} (up to date)")
+        else:
+            self.ytdlp_latest_label.setText(f"Latest: {latest} (update available)")
+
+    @Slot(object)
+    def _on_ytdlp_finished(self, error: object) -> None:
+        if self._ytdlp_thread is not None:
+            self._ytdlp_thread.quit()
+            self._ytdlp_thread.wait(3000)
+            self._ytdlp_thread.deleteLater()
+        if self._ytdlp_worker is not None:
+            self._ytdlp_worker.deleteLater()
+        self._ytdlp_thread = None
+        self._ytdlp_worker = None
+
+        frozen = bool(getattr(sys, "frozen", False))
+        self.check_ytdlp_btn.setEnabled(True)
+        self.update_ytdlp_btn.setEnabled(not frozen)
+        if error is not None:
+            self.ytdlp_log.appendPlainText(f"Failed: {error}")
+            QMessageBox.critical(self, "yt-dlp", str(error))
+        else:
+            self.ytdlp_version_label.setText(f"Installed: {yt_dlp.version.__version__}")
 
     # ----------------------------------------------------------------- install
     @Slot()
@@ -216,7 +329,7 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------------ close
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        if self._thread is not None:
+        if self._thread is not None or self._ytdlp_thread is not None:
             QMessageBox.information(
                 self,
                 "Install in progress",
@@ -227,7 +340,7 @@ class SettingsDialog(QDialog):
         super().closeEvent(event)
 
     def reject(self) -> None:
-        if self._thread is not None:
+        if self._thread is not None or self._ytdlp_thread is not None:
             QMessageBox.information(
                 self,
                 "Install in progress",

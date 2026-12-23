@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -37,8 +39,10 @@ from ..core.downloader import DownloadRequest, DownloadWorker
 from ..core.history import HistoryEntry, HistoryStore
 from ..core.options import (
     AUDIO_CONTAINERS,
+    BROWSERS,
     DEFAULT_FILENAME_TEMPLATE,
     FILENAME_PRESETS,
+    FOLDER_PRESETS,
     VIDEO_CODECS,
     VIDEO_CONTAINERS,
     VIDEO_QUALITIES,
@@ -56,6 +60,7 @@ from ..core.queue import (
 from ..core.settings import AppSettings, load_settings, save_settings
 from .probe import ProbeWorker
 from .settings_dialog import SettingsDialog
+from .template_builder import TemplateBuilderDialog, preview_template
 
 _STATUS_LABELS = {
     STATUS_PENDING: "Pending",
@@ -77,6 +82,11 @@ class MainWindow(QMainWindow):
             "video": self._settings.video_container,
             "audio": self._settings.audio_container,
         }
+        self._dir_choices = {
+            "video": self._settings.download_dir_video or self._settings.download_dir,
+            "audio": self._settings.download_dir_audio or self._settings.download_dir,
+        }
+        self._last_mode = self._settings.mode
 
         # Download worker state
         self._thread: QThread | None = None
@@ -176,15 +186,45 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
         layout.addWidget(self.advanced_toggle, 0, Qt.AlignLeft)
 
-        advanced = QWidget()
-        advanced_layout = QVBoxLayout(advanced)
+        advanced_content = QWidget()
+        advanced_layout = QVBoxLayout(advanced_content)
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         advanced_layout.setSpacing(8)
-        self.advanced_widget = advanced
-        layout.addWidget(advanced)
-        advanced.setVisible(False)
 
-        # Output file options
+        # ---- Save location ------------------------------------------------
+        save_group = QGroupBox("Save location")
+        save_grid = QGridLayout(save_group)
+        save_grid.setHorizontalSpacing(10)
+        save_grid.setVerticalSpacing(8)
+
+        save_grid.addWidget(QLabel("Folder template:"), 0, 0)
+        self.folder_preset_combo = QComboBox()
+        for name in FOLDER_PRESETS:
+            self.folder_preset_combo.addItem(name)
+        self.folder_preset_combo.addItem("Custom...")
+        self.folder_preset_combo.currentTextChanged.connect(self._on_folder_preset_changed)
+        save_grid.addWidget(self.folder_preset_combo, 0, 1)
+        self.folder_template_edit = QLineEdit()
+        self.folder_template_edit.setPlaceholderText(
+            "Optional subfolders, e.g. %(uploader)s/%(upload_date>%Y)s"
+        )
+        self.folder_template_edit.textChanged.connect(self._update_folder_preview)
+        save_grid.addWidget(self.folder_template_edit, 0, 2)
+        self.folder_builder_btn = QPushButton("Builder...")
+        self.folder_builder_btn.clicked.connect(self._browse_folder_template)
+        save_grid.addWidget(self.folder_builder_btn, 0, 3)
+
+        self.folder_preview_label = QLabel("")
+        self.folder_preview_label.setWordWrap(True)
+        self.folder_preview_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.folder_preview_label.setStyleSheet("color: #555;")
+        save_grid.addWidget(self.folder_preview_label, 1, 0, 1, 4)
+
+        self.ask_folder_check = QCheckBox("Ask for folder for each download")
+        save_grid.addWidget(self.ask_folder_check, 2, 0, 1, 4)
+        advanced_layout.addWidget(save_group)
+
+        # ---- Output file ---------------------------------------------------
         output_group = QGroupBox("Output file")
         out_grid = QGridLayout(output_group)
         out_grid.setHorizontalSpacing(10)
@@ -199,7 +239,10 @@ class MainWindow(QMainWindow):
         self.filename_edit = QLineEdit()
         self.filename_edit.setPlaceholderText(DEFAULT_FILENAME_TEMPLATE)
         self.filename_edit.setToolTip("yt-dlp output template, e.g. %(title)s [%(id)s].%(ext)s")
-        out_grid.addWidget(self.filename_edit, 0, 2, 1, 3)
+        out_grid.addWidget(self.filename_edit, 0, 2)
+        self.filename_builder_btn = QPushButton("Builder...")
+        self.filename_builder_btn.clicked.connect(self._browse_filename_template)
+        out_grid.addWidget(self.filename_builder_btn, 0, 3)
         self.filename_preset_combo.currentTextChanged.connect(self._on_filename_preset_changed)
 
         out_grid.addWidget(QLabel("Format:"), 1, 0)
@@ -240,17 +283,102 @@ class MainWindow(QMainWindow):
         self.audio_hint_label = QLabel("")
         self.audio_hint_label.setWordWrap(True)
         self.audio_hint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        out_grid.addWidget(self.audio_hint_label, 2, 0, 1, 4)
+        out_grid.addWidget(self.audio_hint_label, 2, 0, 1, 5)
+        advanced_layout.addWidget(output_group)
+
+        # ---- Extras --------------------------------------------------------
+        extras_group = QGroupBox("Extras")
+        extras_grid = QGridLayout(extras_group)
+        extras_grid.setHorizontalSpacing(10)
+        extras_grid.setVerticalSpacing(8)
 
         self.embed_metadata_check = QCheckBox("Embed metadata")
         self.embed_metadata_check.setToolTip(
-            "Embed title, artist, description and chapters into the downloaded file (requires ffmpeg)."
+            "Embed title, artist, date, description and chapters into the downloaded file (requires ffmpeg)."
         )
-        out_grid.addWidget(self.embed_metadata_check, 2, 4)
+        extras_grid.addWidget(self.embed_metadata_check, 0, 0, 1, 2)
 
-        advanced_layout.addWidget(output_group)
+        self.embed_thumbnail_check = QCheckBox("Embed thumbnail")
+        self.embed_thumbnail_check.setToolTip(
+            "Use the video thumbnail as cover art (requires ffmpeg and mutagen)."
+        )
+        extras_grid.addWidget(self.embed_thumbnail_check, 0, 2, 1, 2)
 
-        # Playlist options
+        self.write_subs_check = QCheckBox("Download subtitles")
+        extras_grid.addWidget(self.write_subs_check, 1, 0)
+        self.embed_subs_check = QCheckBox("Embed subtitles")
+        extras_grid.addWidget(self.embed_subs_check, 1, 1)
+        extras_grid.addWidget(QLabel("Subtitle languages:"), 1, 2)
+        self.sub_langs_edit = QLineEdit("en")
+        self.sub_langs_edit.setPlaceholderText("en, pl or all")
+        extras_grid.addWidget(self.sub_langs_edit, 1, 3)
+        self.sub_auto_check = QCheckBox("Include auto-generated")
+        self.sub_auto_check.setChecked(True)
+        extras_grid.addWidget(self.sub_auto_check, 1, 4)
+
+        self.sponsorblock_check = QCheckBox("SponsorBlock")
+        self.sponsorblock_check.setToolTip(
+            "Skip or mark sponsor/intro/outro segments using the SponsorBlock API."
+        )
+        extras_grid.addWidget(self.sponsorblock_check, 2, 0)
+        self.sponsorblock_categories_edit = QLineEdit("sponsor")
+        self.sponsorblock_categories_edit.setPlaceholderText("sponsor, intro, outro...")
+        self.sponsorblock_categories_edit.setEnabled(False)
+        extras_grid.addWidget(self.sponsorblock_categories_edit, 2, 1, 1, 2)
+        self.sponsorblock_action_combo = QComboBox()
+        self.sponsorblock_action_combo.addItem("Remove segments", "remove")
+        self.sponsorblock_action_combo.addItem("Mark as chapters", "mark")
+        self.sponsorblock_action_combo.setEnabled(False)
+        extras_grid.addWidget(self.sponsorblock_action_combo, 2, 3)
+        self.sponsorblock_check.toggled.connect(self.sponsorblock_categories_edit.setEnabled)
+        self.sponsorblock_check.toggled.connect(self.sponsorblock_action_combo.setEnabled)
+        advanced_layout.addWidget(extras_group)
+
+        # ---- Network -------------------------------------------------------
+        network_group = QGroupBox("Network")
+        net_grid = QGridLayout(network_group)
+        net_grid.setHorizontalSpacing(10)
+        net_grid.setVerticalSpacing(8)
+
+        net_grid.addWidget(QLabel("Cookies from browser:"), 0, 0)
+        self.cookies_browser_combo = QComboBox()
+        browser_labels = {
+            "": "None",
+            "safari": "Safari",
+            "chrome": "Chrome",
+            "firefox": "Firefox",
+            "edge": "Edge",
+            "brave": "Brave",
+            "chromium": "Chromium",
+            "opera": "Opera",
+            "vivaldi": "Vivaldi",
+        }
+        for value in BROWSERS:
+            self.cookies_browser_combo.addItem(browser_labels.get(value, value.capitalize()), value)
+        net_grid.addWidget(self.cookies_browser_combo, 0, 1)
+        net_grid.addWidget(QLabel("Profile:"), 0, 2)
+        self.cookies_profile_edit = QLineEdit()
+        self.cookies_profile_edit.setPlaceholderText("Optional")
+        net_grid.addWidget(self.cookies_profile_edit, 0, 3)
+
+        net_grid.addWidget(QLabel("Cookies file:"), 1, 0)
+        self.cookies_file_edit = QLineEdit()
+        net_grid.addWidget(self.cookies_file_edit, 1, 1, 1, 2)
+        self.cookies_file_browse = QPushButton("Browse...")
+        self.cookies_file_browse.clicked.connect(self._browse_cookies_file)
+        net_grid.addWidget(self.cookies_file_browse, 1, 3)
+
+        net_grid.addWidget(QLabel("Proxy:"), 2, 0)
+        self.proxy_edit = QLineEdit()
+        self.proxy_edit.setPlaceholderText("e.g. socks5://127.0.0.1:9050")
+        net_grid.addWidget(self.proxy_edit, 2, 1)
+        net_grid.addWidget(QLabel("Rate limit:"), 2, 2)
+        self.rate_limit_edit = QLineEdit()
+        self.rate_limit_edit.setPlaceholderText("e.g. 2M")
+        net_grid.addWidget(self.rate_limit_edit, 2, 3)
+        advanced_layout.addWidget(network_group)
+
+        # ---- Playlist ------------------------------------------------------
         playlist_row = QHBoxLayout()
         self.playlist_check = QCheckBox("Entire playlist")
         self.playlist_items_edit = QLineEdit()
@@ -263,7 +391,7 @@ class MainWindow(QMainWindow):
         playlist_row.addStretch(1)
         advanced_layout.addLayout(playlist_row)
 
-        # Presets
+        # ---- Presets -------------------------------------------------------
         preset_row = QHBoxLayout()
         preset_row.addWidget(QLabel("Preset:"))
         self.preset_combo = QComboBox()
@@ -279,7 +407,16 @@ class MainWindow(QMainWindow):
         preset_row.addWidget(self.delete_preset_btn)
         advanced_layout.addLayout(preset_row)
 
-        # Queue
+        advanced_scroll = QScrollArea()
+        advanced_scroll.setWidgetResizable(True)
+        advanced_scroll.setFrameShape(QFrame.NoFrame)
+        advanced_scroll.setWidget(advanced_content)
+        advanced_scroll.setMaximumHeight(380)
+        advanced_scroll.setVisible(False)
+        self.advanced_widget = advanced_scroll
+        layout.addWidget(advanced_scroll)
+
+        # ---- Queue ---------------------------------------------------------
         queue_group = QGroupBox("Queue")
         queue_layout = QVBoxLayout(queue_group)
         self.queue_table = QTableWidget(0, 4)
@@ -311,7 +448,7 @@ class MainWindow(QMainWindow):
         queue_layout.addLayout(queue_buttons)
         layout.addWidget(queue_group, 2)
 
-        # Progress / status
+        # ---- Progress / status ---------------------------------------------
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
@@ -326,14 +463,12 @@ class MainWindow(QMainWindow):
         self.ffmpeg_label.setStyleSheet("color: #555;")
         layout.addWidget(self.ffmpeg_label)
 
-        # Log + settings
-        log_row = QHBoxLayout()
+        # ---- Log -----------------------------------------------------------
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setPlaceholderText("Download log will appear here.")
         self.log_view.setMaximumBlockCount(2000)
-        log_row.addWidget(self.log_view, 1)
-        layout.addLayout(log_row, 1)
+        layout.addWidget(self.log_view, 1)
 
         settings_row = QHBoxLayout()
         self.settings_btn = QPushButton("Settings...")
@@ -343,6 +478,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(settings_row)
 
         return tab
+
 
     @Slot(bool)
     def _toggle_advanced(self, expanded: bool) -> None:
@@ -385,10 +521,15 @@ class MainWindow(QMainWindow):
 
     # ================================================================ settings
     def _load_settings_into_ui(self) -> None:
-        self.dir_edit.setText(self._settings.download_dir)
-        idx = self.mode_combo.findData(self._settings.mode)
+        mode = self._settings.mode
+        idx = self.mode_combo.findData(mode)
+        self.mode_combo.blockSignals(True)
         if idx >= 0:
             self.mode_combo.setCurrentIndex(idx)
+        self.mode_combo.blockSignals(False)
+        self._last_mode = str(self.mode_combo.currentData() or "video")
+        self.dir_edit.setText(self._dir_choices.get(self._last_mode) or self._settings.download_dir)
+
         self._rebuild_quality_options()
         qidx = self.quality_combo.findText(self._settings.quality)
         if qidx >= 0:
@@ -400,16 +541,9 @@ class MainWindow(QMainWindow):
         }
         self._rebuild_container_options()
 
-        preset = self._settings.filename_preset
-        pidx = self.filename_preset_combo.findText(preset)
-        if pidx < 0:
-            pidx = self.filename_preset_combo.findText("Custom...")
-        self.filename_preset_combo.setCurrentIndex(pidx)
-        self.filename_edit.setText(self._settings.filename_template or DEFAULT_FILENAME_TEMPLATE)
-        preset_template = FILENAME_PRESETS.get(self.filename_preset_combo.currentText())
-        if preset_template is not None and self.filename_edit.text() != preset_template:
-            self.filename_preset_combo.setCurrentText("Custom...")
-        self._on_filename_preset_changed()
+        self._set_filename_template(self._settings.filename_template or DEFAULT_FILENAME_TEMPLATE)
+        self._set_folder_template(self._settings.folder_template)
+        self.ask_folder_check.setChecked(bool(self._settings.ask_folder))
 
         qidx2 = self.audio_quality_combo.findData(self._settings.audio_quality)
         if qidx2 >= 0:
@@ -418,22 +552,63 @@ class MainWindow(QMainWindow):
         cidx = self.video_codec_combo.findData(self._settings.video_codec)
         if cidx >= 0:
             self.video_codec_combo.setCurrentIndex(cidx)
+
+        # Extras
         self.embed_metadata_check.setChecked(bool(self._settings.embed_metadata))
+        self.embed_thumbnail_check.setChecked(bool(self._settings.embed_thumbnail))
+        self.write_subs_check.setChecked(bool(self._settings.write_subs))
+        self.embed_subs_check.setChecked(bool(self._settings.embed_subs))
+        self.sub_langs_edit.setText(self._settings.sub_langs or "en")
+        self.sub_auto_check.setChecked(bool(self._settings.sub_auto))
+        self.sponsorblock_check.setChecked(bool(self._settings.sponsorblock))
+        self.sponsorblock_categories_edit.setText(self._settings.sponsorblock_categories or "sponsor")
+        sidx = self.sponsorblock_action_combo.findData(self._settings.sponsorblock_action)
+        if sidx >= 0:
+            self.sponsorblock_action_combo.setCurrentIndex(sidx)
+
+        # Network
+        bidx = self.cookies_browser_combo.findData(self._settings.cookies_from_browser)
+        if bidx >= 0:
+            self.cookies_browser_combo.setCurrentIndex(bidx)
+        self.cookies_profile_edit.setText(self._settings.cookies_profile)
+        self.cookies_file_edit.setText(self._settings.cookies_file)
+        self.proxy_edit.setText(self._settings.proxy)
+        self.rate_limit_edit.setText(self._settings.rate_limit)
+
         self._update_audio_widgets()
 
     def _save_settings_from_ui(self) -> None:
+        mode = str(self.mode_combo.currentData() or "video")
+        self._dir_choices[mode] = self.dir_edit.text().strip() or str(Path.home() / "Downloads")
         self._settings = AppSettings(
-            download_dir=self.dir_edit.text().strip() or str(Path.home() / "Downloads"),
-            mode=str(self.mode_combo.currentData() or "video"),
+            download_dir=self._dir_choices.get(mode) or str(Path.home() / "Downloads"),
+            mode=mode,
             quality=self.quality_combo.currentText() or "Best",
             filename_preset=self.filename_preset_combo.currentText() or "Title [ID]",
             filename_template=self.filename_edit.text().strip() or DEFAULT_FILENAME_TEMPLATE,
+            folder_template=self.folder_template_edit.text().strip(),
+            ask_folder=self.ask_folder_check.isChecked(),
             video_container=self._container_choices.get("video", "auto"),
             audio_container=self._container_choices.get("audio", "m4a"),
             audio_quality=str(self.audio_quality_combo.currentData() or "Best"),
             keep_original=self.keep_original_check.isChecked(),
             video_codec=str(self.video_codec_combo.currentData() or "auto"),
             embed_metadata=self.embed_metadata_check.isChecked(),
+            write_subs=self.write_subs_check.isChecked(),
+            embed_subs=self.embed_subs_check.isChecked(),
+            sub_langs=self.sub_langs_edit.text().strip() or "en",
+            sub_auto=self.sub_auto_check.isChecked(),
+            embed_thumbnail=self.embed_thumbnail_check.isChecked(),
+            sponsorblock=self.sponsorblock_check.isChecked(),
+            sponsorblock_categories=self.sponsorblock_categories_edit.text().strip() or "sponsor",
+            sponsorblock_action=str(self.sponsorblock_action_combo.currentData() or "remove"),
+            cookies_from_browser=str(self.cookies_browser_combo.currentData() or ""),
+            cookies_profile=self.cookies_profile_edit.text().strip(),
+            cookies_file=self.cookies_file_edit.text().strip(),
+            proxy=self.proxy_edit.text().strip(),
+            rate_limit=self.rate_limit_edit.text().strip(),
+            download_dir_video=self._dir_choices.get("video", ""),
+            download_dir_audio=self._dir_choices.get("audio", ""),
             last_preset=self.preset_combo.currentText() or "",
         )
         save_settings(self._settings)
@@ -493,6 +668,60 @@ class MainWindow(QMainWindow):
         if template:
             self.filename_edit.setText(template)
         self.filename_edit.setEnabled(False)
+
+    def _set_filename_template(self, template: str) -> None:
+        preset = next((name for name, tpl in FILENAME_PRESETS.items() if tpl == template), "Custom...")
+        self.filename_preset_combo.blockSignals(True)
+        self.filename_preset_combo.setCurrentText(preset)
+        self.filename_preset_combo.blockSignals(False)
+        self.filename_edit.setText(template)
+        self.filename_edit.setEnabled(preset == "Custom...")
+
+    def _set_folder_template(self, template: str) -> None:
+        preset = next((name for name, tpl in FOLDER_PRESETS.items() if tpl == template), "Custom...")
+        self.folder_preset_combo.blockSignals(True)
+        self.folder_preset_combo.setCurrentText(preset)
+        self.folder_preset_combo.blockSignals(False)
+        self.folder_template_edit.setText(template)
+        self.folder_template_edit.setEnabled(preset == "Custom...")
+        self._update_folder_preview()
+
+    @Slot()
+    def _on_folder_preset_changed(self) -> None:
+        preset = self.folder_preset_combo.currentText()
+        if preset == "Custom...":
+            self.folder_template_edit.setEnabled(True)
+            return
+        self.folder_template_edit.setText(FOLDER_PRESETS.get(preset, ""))
+        self.folder_template_edit.setEnabled(False)
+
+    @Slot()
+    def _update_folder_preview(self) -> None:
+        template = self.folder_template_edit.text().strip()
+        if not template:
+            self.folder_preview_label.setText("Preview: (no subfolders)")
+            return
+        self.folder_preview_label.setText(f"Preview: {preview_template(template)}")
+
+    @Slot()
+    def _browse_folder_template(self) -> None:
+        dialog = TemplateBuilderDialog(self.folder_template_edit.text(), self, folder_mode=True)
+        if dialog.exec():
+            self._set_folder_template(dialog.template())
+
+    @Slot()
+    def _browse_filename_template(self) -> None:
+        dialog = TemplateBuilderDialog(self.filename_edit.text(), self)
+        if dialog.exec():
+            self._set_filename_template(dialog.template())
+
+    @Slot()
+    def _browse_cookies_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose cookies file", "", "Cookies (*.txt);;All files (*)"
+        )
+        if path:
+            self.cookies_file_edit.setText(path)
 
     @Slot()
     def _on_container_changed(self) -> None:
@@ -562,6 +791,14 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_mode_changed(self) -> None:
+        new_mode = str(self.mode_combo.currentData() or "video")
+        current_dir = self.dir_edit.text().strip()
+        if current_dir and self._last_mode in self._dir_choices:
+            self._dir_choices[self._last_mode] = current_dir
+        self._last_mode = new_mode
+        remembered = self._dir_choices.get(new_mode)
+        if remembered:
+            self.dir_edit.setText(remembered)
         self._rebuild_quality_options()
         self._rebuild_container_options()
         self._maybe_probe_url()
@@ -663,19 +900,33 @@ class MainWindow(QMainWindow):
             "output_dir": self.dir_edit.text().strip(),
             "filename_preset": self.filename_preset_combo.currentText(),
             "filename_template": self.filename_edit.text().strip() or DEFAULT_FILENAME_TEMPLATE,
+            "folder_template": self.folder_template_edit.text().strip(),
             "video_container": self._container_choices.get("video", "auto"),
             "audio_container": self._container_choices.get("audio", "m4a"),
             "audio_quality": str(self.audio_quality_combo.currentData() or "Best"),
             "keep_original": self.keep_original_check.isChecked(),
             "video_codec": str(self.video_codec_combo.currentData() or "auto"),
             "embed_metadata": self.embed_metadata_check.isChecked(),
+            "embed_thumbnail": self.embed_thumbnail_check.isChecked(),
+            "write_subs": self.write_subs_check.isChecked(),
+            "embed_subs": self.embed_subs_check.isChecked(),
+            "sub_langs": self.sub_langs_edit.text().strip() or "en",
+            "sub_auto": self.sub_auto_check.isChecked(),
+            "sponsorblock": self.sponsorblock_check.isChecked(),
+            "sponsorblock_categories": self.sponsorblock_categories_edit.text().strip() or "sponsor",
+            "sponsorblock_action": str(self.sponsorblock_action_combo.currentData() or "remove"),
+            "cookies_from_browser": str(self.cookies_browser_combo.currentData() or ""),
+            "cookies_profile": self.cookies_profile_edit.text().strip(),
+            "cookies_file": self.cookies_file_edit.text().strip(),
+            "proxy": self.proxy_edit.text().strip(),
+            "rate_limit": self.rate_limit_edit.text().strip(),
             "playlist": self.playlist_check.isChecked(),
             "playlist_items": self.playlist_items_edit.text().strip(),
         }
 
     def _preset_options(self) -> dict:
         opts = self._current_options()
-        for key in ("output_dir", "playlist", "playlist_items"):
+        for key in ("output_dir", "ask_folder", "playlist", "playlist_items"):
             opts.pop(key, None)
         return opts
 
@@ -695,6 +946,20 @@ class MainWindow(QMainWindow):
             keep_original=bool(o.get("keep_original")),
             video_codec=str(o.get("video_codec") or "auto"),
             embed_metadata=bool(o.get("embed_metadata")),
+            folder_template=str(o.get("folder_template") or ""),
+            write_subs=bool(o.get("write_subs")),
+            embed_subs=bool(o.get("embed_subs")),
+            sub_langs=str(o.get("sub_langs") or "en"),
+            sub_auto=bool(o.get("sub_auto", True)),
+            embed_thumbnail=bool(o.get("embed_thumbnail")),
+            sponsorblock=bool(o.get("sponsorblock")),
+            sponsorblock_categories=str(o.get("sponsorblock_categories") or "sponsor"),
+            sponsorblock_action=str(o.get("sponsorblock_action") or "remove"),
+            cookies_from_browser=str(o.get("cookies_from_browser") or ""),
+            cookies_profile=str(o.get("cookies_profile") or ""),
+            cookies_file=str(o.get("cookies_file") or ""),
+            proxy=str(o.get("proxy") or ""),
+            rate_limit=str(o.get("rate_limit") or ""),
             playlist=bool(o.get("playlist")),
             playlist_items=str(o.get("playlist_items") or "") or None,
         )
@@ -708,7 +973,15 @@ class MainWindow(QMainWindow):
         if not self.dir_edit.text().strip():
             QMessageBox.warning(self, "Missing folder", "Please choose a download folder.")
             return
-        item = self._queue.add(url, self._current_options())
+        options = self._current_options()
+        if self.ask_folder_check.isChecked():
+            folder = QFileDialog.getExistingDirectory(
+                self, "Choose download folder for this item", options["output_dir"] or str(Path.home())
+            )
+            if not folder:
+                return
+            options["output_dir"] = folder
+        item = self._queue.add(url, options)
         self._queue.save()
         self._refresh_queue_table()
         self.url_edit.clear()
@@ -821,7 +1094,15 @@ class MainWindow(QMainWindow):
         self._refresh_queue_table()
 
         req = self._request_from_item(item)
-        if ffmpeg_required_for_request(req.mode, req.embed_metadata) and not find_ffmpeg().ffmpeg_path:
+        needs_ffmpeg = ffmpeg_required_for_request(
+            req.mode,
+            embed_metadata=req.embed_metadata,
+            embed_thumbnail=req.embed_thumbnail,
+            embed_subs=req.embed_subs,
+            sponsorblock=req.sponsorblock,
+            sponsorblock_action=req.sponsorblock_action,
+        )
+        if needs_ffmpeg and not find_ffmpeg().ffmpeg_path:
             res = QMessageBox.question(
                 self,
                 "ffmpeg required",
@@ -1020,18 +1301,15 @@ class MainWindow(QMainWindow):
             self._container_choices["audio"] = str(options["audio_container"])
         self._rebuild_container_options()
 
-        preset = options.get("filename_preset")
-        if preset:
-            idx = self.filename_preset_combo.findText(str(preset))
+        if "filename_template" in options:
+            self._set_filename_template(str(options["filename_template"]))
+        elif "filename_preset" in options:
+            idx = self.filename_preset_combo.findText(str(options["filename_preset"]))
             if idx >= 0:
                 self.filename_preset_combo.setCurrentIndex(idx)
-        template = options.get("filename_template")
-        if template:
-            self.filename_edit.setText(str(template))
-            current_preset = self.filename_preset_combo.currentText()
-            if current_preset != "Custom..." and FILENAME_PRESETS.get(current_preset) != template:
-                self.filename_preset_combo.setCurrentText("Custom...")
-        self._on_filename_preset_changed()
+
+        if "folder_template" in options:
+            self._set_folder_template(str(options["folder_template"]))
 
         if "audio_quality" in options:
             idx = self.audio_quality_combo.findData(str(options["audio_quality"]))
@@ -1043,8 +1321,38 @@ class MainWindow(QMainWindow):
             idx = self.video_codec_combo.findData(str(options["video_codec"]))
             if idx >= 0:
                 self.video_codec_combo.setCurrentIndex(idx)
-        if "embed_metadata" in options:
-            self.embed_metadata_check.setChecked(bool(options["embed_metadata"]))
+
+        for key, checkbox in (
+            ("embed_metadata", self.embed_metadata_check),
+            ("embed_thumbnail", self.embed_thumbnail_check),
+            ("write_subs", self.write_subs_check),
+            ("embed_subs", self.embed_subs_check),
+            ("sub_auto", self.sub_auto_check),
+            ("sponsorblock", self.sponsorblock_check),
+        ):
+            if key in options:
+                checkbox.setChecked(bool(options[key]))
+
+        for key, edit in (
+            ("sub_langs", self.sub_langs_edit),
+            ("sponsorblock_categories", self.sponsorblock_categories_edit),
+            ("cookies_profile", self.cookies_profile_edit),
+            ("cookies_file", self.cookies_file_edit),
+            ("proxy", self.proxy_edit),
+            ("rate_limit", self.rate_limit_edit),
+        ):
+            if key in options:
+                edit.setText(str(options[key]))
+
+        if "sponsorblock_action" in options:
+            idx = self.sponsorblock_action_combo.findData(str(options["sponsorblock_action"]))
+            if idx >= 0:
+                self.sponsorblock_action_combo.setCurrentIndex(idx)
+        if "cookies_from_browser" in options:
+            idx = self.cookies_browser_combo.findData(str(options["cookies_from_browser"]))
+            if idx >= 0:
+                self.cookies_browser_combo.setCurrentIndex(idx)
+
         self._update_audio_widgets()
 
     @Slot()

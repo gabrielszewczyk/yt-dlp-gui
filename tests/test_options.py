@@ -7,6 +7,7 @@ from yt_dlp_gui.core.options import (
     DownloadRequest,
     build_outtmpl,
     build_ydl_options,
+    parse_rate_limit,
 )
 
 
@@ -174,6 +175,99 @@ class TestBuildYdlOptions(unittest.TestCase):
             self.assertTrue(out.name.startswith("%(title).200s"))
 
     # ---------------------------------------------------------------- wiring
+
+    # ---------------------------------------------------------------- folders
+    def test_folder_template_creates_subfolders(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, folder_template="%(uploader)s/%(upload_date>%Y)s")
+            )
+            out = Path(opts["outtmpl"]["default"])
+            self.assertEqual(out.parent.parent.name, "%(uploader)s")
+            self.assertEqual(out.parent.name, "%(upload_date>%Y)s")
+
+    def test_absolute_folder_template_is_kept_relative(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, folder_template="/absolute"))
+            out = Path(opts["outtmpl"]["default"])
+            self.assertTrue(str(out).startswith(td))
+
+    # -------------------------------------------------------------- subtitles
+    def test_subtitle_options(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, write_subs=True, sub_langs="en, pl", sub_auto=False)
+            )
+            self.assertTrue(opts["writesubtitles"])
+            self.assertFalse(opts["writeautomaticsub"])
+            self.assertEqual(opts["subtitleslangs"], ["en", "pl"])
+
+    def test_embed_subtitles_postprocessor(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, embed_subs=True, write_subs=False))
+            self.assertTrue(opts["writesubtitles"])
+            pp = opts["postprocessors"][0]
+            self.assertEqual(pp["key"], "FFmpegEmbedSubtitle")
+            self.assertFalse(pp["already_have_subtitle"])
+
+    # ---------------------------------------------------------------- thumbnail
+    def test_embed_thumbnail(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(self._req(td, embed_thumbnail=True))
+            self.assertTrue(opts["writethumbnail"])
+            self.assertEqual(opts["postprocessors"][0]["key"], "EmbedThumbnail")
+
+    # -------------------------------------------------------------- sponsorblock
+    def test_sponsorblock_remove(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, sponsorblock=True, sponsorblock_categories="sponsor, intro")
+            )
+            keys = [pp["key"] for pp in opts["postprocessors"]]
+            self.assertEqual(keys, ["SponsorBlock", "ModifyChapters"])
+            self.assertEqual(opts["postprocessors"][0]["categories"], {"sponsor", "intro"})
+            self.assertEqual(
+                opts["postprocessors"][1]["remove_sponsor_segments"], {"sponsor", "intro"}
+            )
+
+    def test_sponsorblock_mark(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, sponsorblock=True, sponsorblock_action="mark")
+            )
+            self.assertEqual(opts["postprocessors"][1]["remove_sponsor_segments"], set())
+
+    # -------------------------------------------------------------------- network
+    def test_cookies_from_browser(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, cookies_from_browser="chrome", cookies_profile="Default")
+            )
+            self.assertEqual(opts["cookiesfrombrowser"], ("chrome", "Default", None, None))
+
+    def test_cookies_file_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, cookies_from_browser="chrome", cookies_file="/tmp/cookies.txt")
+            )
+            self.assertEqual(opts["cookiefile"], "/tmp/cookies.txt")
+            self.assertNotIn("cookiesfrombrowser", opts)
+
+    def test_proxy_and_rate_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = build_ydl_options(
+                self._req(td, proxy="socks5://127.0.0.1:9050", rate_limit="2M")
+            )
+            self.assertEqual(opts["proxy"], "socks5://127.0.0.1:9050")
+            self.assertEqual(opts["ratelimit"], 2 * 1024 * 1024)
+
+    def test_parse_rate_limit(self):
+        self.assertIsNone(parse_rate_limit(""))
+        self.assertEqual(parse_rate_limit("500"), 500)
+        self.assertEqual(parse_rate_limit("500K"), 500 * 1024)
+        self.assertEqual(parse_rate_limit("2M"), 2 * 1024 * 1024)
+        self.assertIsNone(parse_rate_limit("not-a-size"))
+
     def test_ffmpeg_location_passed(self):
         with tempfile.TemporaryDirectory() as td:
             opts = build_ydl_options(self._req(td, mode="audio", ffmpeg_location="/tmp/bin"))

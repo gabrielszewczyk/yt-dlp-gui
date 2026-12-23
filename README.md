@@ -15,12 +15,21 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
   - Video container: Auto (MP4), MP4, MKV, WebM.
   - Audio container: M4A, MP3, Opus, FLAC, WAV, or keep the best original stream.
   - Audio quality (Best / 128 / 192 / 320 kbps) and a keep-original-file option.
-  - **Embed metadata** – writes title, artist, date, description and chapters into the file (requires ffmpeg).
+  - **Embed metadata** – writes title, artist (channel), date, description and chapters into the file (requires ffmpeg).
+  - **Embed thumbnail** – cover art in the output file (requires ffmpeg + mutagen).
+  - **Subtitles** – download and/or embed, choose languages or `all`, include auto-generated.
+  - **SponsorBlock** – remove or mark sponsor/intro/outro segments.
   - A hint warns when the selected audio bitrate is higher than the source (re-encoding won't improve quality).
+- **Save location options**
+  - Separate remembered folders for video and audio.
+  - Folder templates (`Channel / Year`, `Playlist`, `Date`, ... or custom) to sort downloads into subfolders.
+  - Optional “ask for folder for each download”.
+  - **Template builder** dialog with live preview for both folder and filename templates.
+- **Network options** – cookies from a browser or file, proxy, download rate limit.
 - **Presets** – built-in presets plus your own saved presets.
 - **History tab** – completed files with Open / Show in Finder actions.
 - **Progress and log** – percent, speed, ETA, playlist item (`item 3/25`), cancel/stop.
-- **Settings window** – dependency status and managed ffmpeg download/update.
+- **Settings window** – dependency status, managed ffmpeg download/update, yt-dlp version check/update and JavaScript runtime detection.
 - Remembers last-used settings.
 
 ## Requirements
@@ -86,6 +95,9 @@ The icon is generated from `assets/icon-1024.png` (redraw with
 
 > Distribution to other machines needs proper codesigning/notarization; the build
 > script only does an ad-hoc signature for local use.
+
+Tagged releases (`v*`) are built automatically by `.github/workflows/release.yml`
+and attached to the GitHub Release as a macOS DMG and a Windows ZIP.
 
 ## Data locations
 

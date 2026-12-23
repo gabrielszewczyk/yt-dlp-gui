@@ -18,12 +18,29 @@ class AppSettings:
     quality: str = DEFAULT_QUALITY
     filename_preset: str = "Title [ID]"
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
+    folder_template: str = ""
+    ask_folder: bool = False
     video_container: str = "auto"
     audio_container: str = "m4a"
     audio_quality: str = "Best"
     keep_original: bool = False
     video_codec: str = "auto"
     embed_metadata: bool = False
+    write_subs: bool = False
+    embed_subs: bool = False
+    sub_langs: str = "en"
+    sub_auto: bool = True
+    embed_thumbnail: bool = False
+    sponsorblock: bool = False
+    sponsorblock_categories: str = "sponsor"
+    sponsorblock_action: str = "remove"
+    cookies_from_browser: str = ""
+    cookies_profile: str = ""
+    cookies_file: str = ""
+    proxy: str = ""
+    rate_limit: str = ""
+    download_dir_video: str = ""
+    download_dir_audio: str = ""
     last_preset: str = ""
 
 
@@ -33,39 +50,85 @@ def _default_download_dir() -> str:
 
 def load_settings() -> AppSettings:
     s = QSettings()
-    download_dir = s.value("download_dir", _default_download_dir(), type=str) or _default_download_dir()
-    mode = s.value("mode", DEFAULT_MODE, type=str) or DEFAULT_MODE
-    quality = s.value("quality", DEFAULT_QUALITY, type=str) or DEFAULT_QUALITY
+
+    def text(key: str, default: str) -> str:
+        value = s.value(key, default, type=str)
+        return value if value not in (None, "") else default
+
+    def flag(key: str, default: bool) -> bool:
+        return s.value(key, default, type=bool)
+
+    download_dir = text("download_dir", _default_download_dir())
+    mode = text("mode", DEFAULT_MODE)
     if mode not in {"video", "audio"}:
         mode = DEFAULT_MODE
     return AppSettings(
         download_dir=download_dir,
         mode=mode,
-        quality=quality,
-        filename_preset=s.value("filename_preset", "Title [ID]", type=str) or "Title [ID]",
-        filename_template=s.value("filename_template", DEFAULT_FILENAME_TEMPLATE, type=str)
-        or DEFAULT_FILENAME_TEMPLATE,
-        video_container=s.value("video_container", "auto", type=str) or "auto",
-        audio_container=s.value("audio_container", "m4a", type=str) or "m4a",
-        audio_quality=s.value("audio_quality", "Best", type=str) or "Best",
-        keep_original=s.value("keep_original", False, type=bool),
-        video_codec=s.value("video_codec", "auto", type=str) or "auto",
-        embed_metadata=s.value("embed_metadata", False, type=bool),
+        quality=text("quality", DEFAULT_QUALITY),
+        filename_preset=text("filename_preset", "Title [ID]"),
+        filename_template=text("filename_template", DEFAULT_FILENAME_TEMPLATE),
+        folder_template=s.value("folder_template", "", type=str) or "",
+        ask_folder=flag("ask_folder", False),
+        video_container=text("video_container", "auto"),
+        audio_container=text("audio_container", "m4a"),
+        audio_quality=text("audio_quality", "Best"),
+        keep_original=flag("keep_original", False),
+        video_codec=text("video_codec", "auto"),
+        embed_metadata=flag("embed_metadata", False),
+        write_subs=flag("write_subs", False),
+        embed_subs=flag("embed_subs", False),
+        sub_langs=text("sub_langs", "en"),
+        sub_auto=flag("sub_auto", True),
+        embed_thumbnail=flag("embed_thumbnail", False),
+        sponsorblock=flag("sponsorblock", False),
+        sponsorblock_categories=text("sponsorblock_categories", "sponsor"),
+        sponsorblock_action=text("sponsorblock_action", "remove"),
+        cookies_from_browser=s.value("cookies_from_browser", "", type=str) or "",
+        cookies_profile=s.value("cookies_profile", "", type=str) or "",
+        cookies_file=s.value("cookies_file", "", type=str) or "",
+        proxy=s.value("proxy", "", type=str) or "",
+        rate_limit=s.value("rate_limit", "", type=str) or "",
+        download_dir_video=s.value("download_dir_video", "", type=str) or "",
+        download_dir_audio=s.value("download_dir_audio", "", type=str) or "",
         last_preset=s.value("last_preset", "", type=str) or "",
     )
 
 
 def save_settings(settings: AppSettings) -> None:
     s = QSettings()
-    s.setValue("download_dir", settings.download_dir)
-    s.setValue("mode", settings.mode)
-    s.setValue("quality", settings.quality)
-    s.setValue("filename_preset", settings.filename_preset)
-    s.setValue("filename_template", settings.filename_template)
-    s.setValue("video_container", settings.video_container)
-    s.setValue("audio_container", settings.audio_container)
-    s.setValue("audio_quality", settings.audio_quality)
-    s.setValue("keep_original", settings.keep_original)
-    s.setValue("video_codec", settings.video_codec)
-    s.setValue("embed_metadata", settings.embed_metadata)
-    s.setValue("last_preset", settings.last_preset)
+    for key in (
+        "download_dir",
+        "mode",
+        "quality",
+        "filename_preset",
+        "filename_template",
+        "folder_template",
+        "video_container",
+        "audio_container",
+        "audio_quality",
+        "video_codec",
+        "sub_langs",
+        "sponsorblock_categories",
+        "sponsorblock_action",
+        "cookies_from_browser",
+        "cookies_profile",
+        "cookies_file",
+        "proxy",
+        "rate_limit",
+        "download_dir_video",
+        "download_dir_audio",
+        "last_preset",
+    ):
+        s.setValue(key, getattr(settings, key))
+    for key in (
+        "ask_folder",
+        "keep_original",
+        "embed_metadata",
+        "write_subs",
+        "embed_subs",
+        "sub_auto",
+        "embed_thumbnail",
+        "sponsorblock",
+    ):
+        s.setValue(key, getattr(settings, key))

@@ -30,6 +30,18 @@ class UiSmokeTest(unittest.TestCase):
         worker = ProbeWorker("https://example.com/video")
         self.assertEqual(worker.url, "https://example.com/video")
 
+    def test_template_builder_dialog(self):
+        from yt_dlp_gui.ui.template_builder import TemplateBuilderDialog
+
+        dialog = TemplateBuilderDialog("%(title)s.%(ext)s")
+        try:
+            self.assertIn("Example Video Title", dialog.preview_label.text())
+            dialog.template_edit.setText("%(uploader)s/%(upload_date>%Y)s")
+            self.assertIn("Example Channel/2024", dialog.preview_label.text())
+            self.assertEqual(dialog.template(), "%(uploader)s/%(upload_date>%Y)s")
+        finally:
+            dialog.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

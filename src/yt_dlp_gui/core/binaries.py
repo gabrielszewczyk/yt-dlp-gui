@@ -284,7 +284,20 @@ def ensure_managed_ffmpeg(
     raise RuntimeError(f"Could not install ffmpeg automatically. Last error: {last_err}")
 
 
-def ffmpeg_required_for_request(mode: str, embed_metadata: bool = False) -> bool:
-    # Audio extraction and metadata embedding require ffmpeg. Some video merges
-    # also benefit/require it, but we only hard-require it for these cases.
-    return mode == "audio" or embed_metadata
+def ffmpeg_required_for_request(
+    mode: str,
+    embed_metadata: bool = False,
+    embed_thumbnail: bool = False,
+    embed_subs: bool = False,
+    sponsorblock: bool = False,
+    sponsorblock_action: str = "remove",
+) -> bool:
+    # Audio extraction and several postprocessors require ffmpeg. Some video
+    # merges also benefit/require it, but we only hard-require it for these cases.
+    return (
+        mode == "audio"
+        or embed_metadata
+        or embed_thumbnail
+        or embed_subs
+        or (sponsorblock and sponsorblock_action == "remove")
+    )
