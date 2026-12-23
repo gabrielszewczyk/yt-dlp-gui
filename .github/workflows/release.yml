@@ -10,6 +10,8 @@ permissions:
 jobs:
   build-macos:
     runs-on: macos-latest
+    # macOS runners are sometimes unavailable; still publish the Windows build.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
