@@ -67,6 +67,41 @@ class TestQueueManager(unittest.TestCase):
         q.update_progress(item.id, -5)
         self.assertEqual(item.progress, 0.0)
 
+    def test_retry_resets_finished_item(self):
+        q = QueueManager()
+        item = q.add("https://example.com/1", {})
+        q.mark_error(item.id, "boom")
+        item.progress = 42.0
+        self.assertTrue(q.retry(item.id))
+        self.assertEqual(item.status, STATUS_PENDING)
+        self.assertEqual(item.progress, 0.0)
+        self.assertEqual(item.error, "")
+
+    def test_retry_ignores_running(self):
+        q = QueueManager()
+        item = q.add("https://example.com/1", {})
+        item.status = STATUS_RUNNING
+        self.assertFalse(q.retry(item.id))
+
+    def test_update_options(self):
+        q = QueueManager()
+        item = q.add("https://example.com/1", {"mode": "video"})
+        self.assertTrue(q.update_options(item.id, {"mode": "audio"}))
+        self.assertEqual(item.options, {"mode": "audio"})
+        item.status = STATUS_RUNNING
+        self.assertFalse(q.update_options(item.id, {"mode": "video"}))
+
+    def test_move(self):
+        q = QueueManager()
+        a = q.add("a", {})
+        b = q.add("b", {})
+        c = q.add("c", {})
+        self.assertTrue(q.move(c.id, -1))
+        self.assertEqual([i.id for i in q.items], [a.id, c.id, b.id])
+        self.assertFalse(q.move(c.id, -5))
+        self.assertTrue(q.move(a.id, 1))
+        self.assertEqual([i.id for i in q.items], [c.id, a.id, b.id])
+
     def test_persistence_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "queue.json"

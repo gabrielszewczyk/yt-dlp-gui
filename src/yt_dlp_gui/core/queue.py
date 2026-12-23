@@ -131,6 +131,36 @@ class QueueManager:
         if title:
             item.title = title
 
+    def retry(self, item_id: str) -> bool:
+        """Put a finished item back into the pending state."""
+        item = self.find(item_id)
+        if item is None or item.status == STATUS_RUNNING:
+            return False
+        item.status = STATUS_PENDING
+        item.progress = 0.0
+        item.error = ""
+        return True
+
+    def update_options(self, item_id: str, options: dict[str, Any]) -> bool:
+        item = self.find(item_id)
+        if item is None or item.status == STATUS_RUNNING:
+            return False
+        item.options = dict(options)
+        return True
+
+    def move(self, item_id: str, offset: int) -> bool:
+        """Move an item by offset (-1 = up, +1 = down) preserving the rest of the order."""
+        item = self.find(item_id)
+        if item is None:
+            return False
+        index = self.items.index(item)
+        new_index = index + offset
+        if not (0 <= new_index < len(self.items)) or new_index == index:
+            return False
+        self.items.pop(index)
+        self.items.insert(new_index, item)
+        return True
+
     def reset_running(self) -> None:
         """Called on load: a download that was running when the app quit is gone."""
         for item in self.items:

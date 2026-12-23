@@ -8,7 +8,7 @@ ROOT = Path(SPECPATH).parent
 ICON = ROOT / "assets" / "icon.ico"
 
 datas = collect_data_files("yt_dlp")
-hiddenimports = collect_submodules("yt_dlp")
+hiddenimports = collect_submodules("yt_dlp") + ["mutagen"]
 
 a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],

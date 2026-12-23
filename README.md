@@ -4,7 +4,7 @@ A simple desktop GUI for [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) on **macOS
 
 ## Features
 
-- **Download queue** – add multiple URLs, download them one by one, remove pending items, clear finished ones. The queue is persisted between runs.
+- **Download queue** – add multiple URLs (or drag & drop them), download them one by one, retry/reorder/remove items, copy the current options onto selected items, clear finished ones. The queue is persisted between runs.
 - **Video or audio** – download video or extract audio.
 - **Playlists** – optionally download an entire playlist (with an optional item range like `1-10`).
 - **Output file options**

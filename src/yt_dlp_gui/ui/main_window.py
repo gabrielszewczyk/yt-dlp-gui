@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("yt-dlp GUI")
         self.resize(900, 680)
+        self.setAcceptDrops(True)
 
         self._settings = load_settings()
         self._container_choices = {
@@ -440,9 +441,26 @@ class MainWindow(QMainWindow):
         self.remove_btn.clicked.connect(self._remove_selected)
         self.clear_queue_btn = QPushButton("Clear finished")
         self.clear_queue_btn.clicked.connect(self._clear_finished)
+        self.retry_btn = QPushButton("Retry")
+        self.retry_btn.setToolTip("Put selected finished items back into the queue")
+        self.retry_btn.clicked.connect(self._retry_selected)
+        self.apply_opts_btn = QPushButton("Apply options")
+        self.apply_opts_btn.setToolTip("Copy the current option panel into the selected pending items")
+        self.apply_opts_btn.clicked.connect(self._apply_options_to_selected)
+        self.move_up_btn = QPushButton("↑")
+        self.move_up_btn.setToolTip("Move selected item up")
+        self.move_up_btn.clicked.connect(lambda: self._move_selected(-1))
+        self.move_down_btn = QPushButton("↓")
+        self.move_down_btn.setToolTip("Move selected item down")
+        self.move_down_btn.clicked.connect(lambda: self._move_selected(1))
+
         queue_buttons.addWidget(self.start_btn)
         queue_buttons.addWidget(self.stop_btn)
+        queue_buttons.addWidget(self.retry_btn)
+        queue_buttons.addWidget(self.apply_opts_btn)
         queue_buttons.addStretch(1)
+        queue_buttons.addWidget(self.move_up_btn)
+        queue_buttons.addWidget(self.move_down_btn)
         queue_buttons.addWidget(self.remove_btn)
         queue_buttons.addWidget(self.clear_queue_btn)
         queue_layout.addLayout(queue_buttons)
@@ -1013,6 +1031,45 @@ class MainWindow(QMainWindow):
             self._queue.save()
             self._refresh_queue_table()
 
+    @Slot()
+    def _retry_selected(self) -> None:
+        retried = 0
+        for item_id in self._selected_queue_ids():
+            if self._queue.retry(item_id):
+                retried += 1
+        if retried:
+            self._queue.save()
+            self._refresh_queue_table()
+
+    @Slot()
+    def _apply_options_to_selected(self) -> None:
+        options = self._current_options()
+        changed = 0
+        for item_id in self._selected_queue_ids():
+            if self._queue.update_options(item_id, options):
+                changed += 1
+        if changed:
+            self._queue.save()
+            self._refresh_queue_table()
+            self._append_log(f"Applied current options to {changed} queue item(s).")
+
+    def _move_selected(self, offset: int) -> None:
+        ids = self._selected_queue_ids()
+        if len(ids) != 1:
+            return
+        item_id = ids[0]
+        if self._queue.move(item_id, offset):
+            self._queue.save()
+            self._refresh_queue_table()
+            self._select_queue_item(item_id)
+
+    def _select_queue_item(self, item_id: str) -> None:
+        for row in range(self.queue_table.rowCount()):
+            cell = self.queue_table.item(row, 0)
+            if cell is not None and cell.data(Qt.UserRole) == item_id:
+                self.queue_table.selectRow(row)
+                return
+
     def _refresh_queue_table(self) -> None:
         self.queue_table.setRowCount(len(self._queue.items))
         for row, item in enumerate(self._queue.items):
@@ -1463,6 +1520,31 @@ class MainWindow(QMainWindow):
             return
         self._history.clear()
         self._refresh_history_table()
+
+    # ============================================================== drag & drop
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData()
+        if mime.hasUrls() or mime.hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData()
+        urls: list[str] = []
+        if mime.hasUrls():
+            urls = [u.toString() for u in mime.urls()]
+        elif mime.hasText():
+            urls = [line.strip() for line in mime.text().splitlines() if line.strip()]
+
+        added = 0
+        for url in urls:
+            if url.startswith(("http://", "https://")):
+                self._queue.add(url, self._current_options())
+                added += 1
+        if added:
+            self._queue.save()
+            self._refresh_queue_table()
+            self._append_log(f"Added {added} URL(s) from drag & drop.")
+            event.acceptProposedAction()
 
     # =================================================================== close
     def closeEvent(self, event) -> None:  # type: ignore[override]
