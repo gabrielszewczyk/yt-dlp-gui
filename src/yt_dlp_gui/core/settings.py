@@ -41,6 +41,7 @@ class AppSettings:
     rate_limit: str = ""
     download_dir_video: str = ""
     download_dir_audio: str = ""
+    parallel_downloads: int = 1
     last_preset: str = ""
 
 
@@ -91,6 +92,7 @@ def load_settings() -> AppSettings:
         rate_limit=s.value("rate_limit", "", type=str) or "",
         download_dir_video=s.value("download_dir_video", "", type=str) or "",
         download_dir_audio=s.value("download_dir_audio", "", type=str) or "",
+        parallel_downloads=int(s.value("parallel_downloads", 1, type=int) or 1),
         last_preset=s.value("last_preset", "", type=str) or "",
     )
 
@@ -121,6 +123,7 @@ def save_settings(settings: AppSettings) -> None:
         "last_preset",
     ):
         s.setValue(key, getattr(settings, key))
+    s.setValue("parallel_downloads", settings.parallel_downloads)
     for key in (
         "ask_folder",
         "keep_original",

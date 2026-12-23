@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -89,14 +90,12 @@ class MainWindow(QMainWindow):
         }
         self._last_mode = self._settings.mode
 
-        # Download worker state
-        self._thread: QThread | None = None
-        self._worker: DownloadWorker | None = None
+        # Active download workers: item id -> (thread, worker)
+        self._workers: dict[str, tuple[QThread, DownloadWorker]] = {}
 
         # Queue state
         self._queue = QueueManager.load()
         self._queue_running = False
-        self._current_item_id: str | None = None
 
         # Stores
         self._history = HistoryStore()
@@ -456,6 +455,12 @@ class MainWindow(QMainWindow):
 
         queue_buttons.addWidget(self.start_btn)
         queue_buttons.addWidget(self.stop_btn)
+        queue_buttons.addWidget(QLabel("Parallel:"))
+        self.parallel_spin = QSpinBox()
+        self.parallel_spin.setRange(1, 4)
+        self.parallel_spin.setValue(1)
+        self.parallel_spin.setToolTip("How many queued downloads run at the same time")
+        queue_buttons.addWidget(self.parallel_spin)
         queue_buttons.addWidget(self.retry_btn)
         queue_buttons.addWidget(self.apply_opts_btn)
         queue_buttons.addStretch(1)
@@ -593,6 +598,7 @@ class MainWindow(QMainWindow):
         self.proxy_edit.setText(self._settings.proxy)
         self.rate_limit_edit.setText(self._settings.rate_limit)
 
+        self.parallel_spin.setValue(max(1, min(4, int(self._settings.parallel_downloads or 1))))
         self._update_audio_widgets()
 
     def _save_settings_from_ui(self) -> None:
@@ -627,6 +633,7 @@ class MainWindow(QMainWindow):
             rate_limit=self.rate_limit_edit.text().strip(),
             download_dir_video=self._dir_choices.get("video", ""),
             download_dir_audio=self._dir_choices.get("audio", ""),
+            parallel_downloads=int(self.parallel_spin.value()),
             last_preset=self.preset_combo.currentText() or "",
         )
         save_settings(self._settings)
@@ -1115,6 +1122,20 @@ class MainWindow(QMainWindow):
         self.start_btn.setEnabled(not self._queue_running and self._queue.pending_count() > 0)
         self.stop_btn.setEnabled(self._queue_running)
 
+    def _parallel_limit(self) -> int:
+        return int(self.parallel_spin.value())
+
+    def _item_needs_ffmpeg(self, item: QueueItem) -> bool:
+        o = item.options
+        return ffmpeg_required_for_request(
+            str(o.get("mode") or "video"),
+            embed_metadata=bool(o.get("embed_metadata")),
+            embed_thumbnail=bool(o.get("embed_thumbnail")),
+            embed_subs=bool(o.get("embed_subs")),
+            sponsorblock=bool(o.get("sponsorblock")),
+            sponsorblock_action=str(o.get("sponsorblock_action") or "remove"),
+        )
+
     @Slot()
     def _start_queue(self) -> None:
         if self._queue_running:
@@ -1122,131 +1143,107 @@ class MainWindow(QMainWindow):
         if self._queue.pending_count() == 0:
             QMessageBox.information(self, "Queue", "Add a URL to the queue first.")
             return
-        self._save_settings_from_ui()
-        self._queue_running = True
-        self._update_queue_buttons()
-        self._start_next_item()
 
-    @Slot()
-    def _stop_queue(self) -> None:
-        self._queue_running = False
-        if self._worker is not None:
-            self._append_log("Cancelling current download...")
-            self._worker.cancel()
-        self._update_queue_buttons()
-
-    def _start_next_item(self) -> None:
-        if not self._queue_running:
-            return
-        item = self._queue.next_pending()
-        if item is None:
-            self._queue_running = False
-            self._queue.save()
-            self._refresh_queue_table()
-            self._on_queue_idle()
-            return
-
-        self._current_item_id = item.id
-        self._queue.save()
-        self._refresh_queue_table()
-
-        req = self._request_from_item(item)
-        needs_ffmpeg = ffmpeg_required_for_request(
-            req.mode,
-            embed_metadata=req.embed_metadata,
-            embed_thumbnail=req.embed_thumbnail,
-            embed_subs=req.embed_subs,
-            sponsorblock=req.sponsorblock,
-            sponsorblock_action=req.sponsorblock_action,
+        ffmpeg_missing = not find_ffmpeg().ffmpeg_path and any(
+            self._item_needs_ffmpeg(i) for i in self._queue.items if i.status == STATUS_PENDING
         )
-        if needs_ffmpeg and not find_ffmpeg().ffmpeg_path:
+        if ffmpeg_missing:
             res = QMessageBox.question(
                 self,
                 "ffmpeg required",
-                "Audio downloads require ffmpeg, which was not found.\n\n"
-                "Open Settings to install it now?",
+                "Some queued downloads need ffmpeg (audio, subtitles, thumbnail, metadata "
+                "or SponsorBlock removal).\\n\\nOpen Settings to install it now?",
                 QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
                 QMessageBox.Yes,
             )
             if res == QMessageBox.Cancel:
-                self._queue.mark_cancelled(item.id)
-                self._queue_running = False
-                self._queue.save()
-                self._refresh_queue_table()
                 return
             if res == QMessageBox.Yes:
                 self._open_settings()
                 if not find_ffmpeg().ffmpeg_path:
-                    self._queue.mark_error(item.id, "ffmpeg is required for audio downloads")
-                    self._queue.save()
-                    self._refresh_queue_table()
-                    self._start_next_item()
                     return
 
+        self._save_settings_from_ui()
         self.log_view.clear()
-        self.progress_bar.setValue(0)
-        self.status_label.setText(f"Starting: {item.url}")
-        self._append_log(f"Mode: {req.mode} | Quality: {req.quality}")
-        self._append_log(f"Output: {req.output_dir}")
-        if req.playlist:
-            self._append_log("Playlist mode: downloading all matching items.")
-        self._start_download(req)
+        self._queue_running = True
+        self._update_queue_buttons()
+        self._fill_worker_slots()
 
-    def _on_queue_idle(self) -> None:
-        done = sum(1 for i in self._queue.items if i.status == STATUS_DONE)
-        errors = sum(1 for i in self._queue.items if i.status == STATUS_ERROR)
-        cancelled = sum(1 for i in self._queue.items if i.status == STATUS_CANCELLED)
-        self.status_label.setText(
-            f"Queue finished – {done} done, {errors} failed, {cancelled} cancelled."
-        )
-        if errors:
-            QMessageBox.warning(
-                self,
-                "Queue finished",
-                f"{errors} item(s) failed. See the queue status and log for details.",
-            )
+    @Slot()
+    def _stop_queue(self) -> None:
+        self._queue_running = False
+        if self._workers:
+            self._append_log("Cancelling active downloads...")
+        for _, worker in self._workers.values():
+            worker.cancel()
+        self._update_queue_buttons()
 
-    # ================================================================ download
-    def _start_download(self, req: DownloadRequest) -> None:
-        if self._thread is not None:
+    def _fill_worker_slots(self) -> None:
+        if not self._queue_running:
             return
 
-        self._thread = QThread(self)
-        self._worker = DownloadWorker(req)
-        self._worker.moveToThread(self._thread)
+        while len(self._workers) < self._parallel_limit():
+            item = self._queue.next_pending()
+            if item is None:
+                self._queue.save()
+                self._refresh_queue_table()
+                if not self._workers:
+                    self._queue_running = False
+                    self._update_queue_buttons()
+                    self._on_queue_idle()
+                return
 
-        self._thread.started.connect(self._worker.run)
-        self._worker.started.connect(self._on_worker_started)
-        self._worker.log.connect(self._append_log)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.file_saved.connect(self._on_file_saved)
-        self._worker.finished.connect(self._on_finished)
-        self._worker.finished.connect(self._thread.quit)
-        self._thread.finished.connect(self._cleanup_thread)
+            self._queue.save()
+            self._refresh_queue_table()
 
-        self._thread.start()
+            if self._item_needs_ffmpeg(item) and not find_ffmpeg().ffmpeg_path:
+                self._queue.mark_error(item.id, "ffmpeg is required for this download")
+                self._queue.save()
+                self._refresh_queue_table()
+                continue
+
+            self._launch_item(item)
+
+    def _launch_item(self, item: QueueItem) -> None:
+        req = self._request_from_item(item)
+        thread = QThread(self)
+        worker = DownloadWorker(req)
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.started.connect(self._on_worker_started)
+        worker.log.connect(self._append_log)
+        worker.progress.connect(lambda payload, iid=item.id: self._on_progress(iid, payload))
+        worker.file_saved.connect(lambda path, iid=item.id: self._on_file_saved(iid, path))
+        worker.finished.connect(lambda result, iid=item.id: self._on_item_finished(iid, result))
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(
+            lambda iid=item.id, t=thread, w=worker: self._on_worker_thread_finished(iid, t, w)
+        )
+
+        self._workers[item.id] = (thread, worker)
+        self._append_log(f"Starting: {item.url}")
+        if req.playlist:
+            self._append_log("Playlist mode: downloading all matching items.")
+        thread.start()
 
     @Slot(str)
     def _on_worker_started(self, url: str) -> None:
-        self.status_label.setText("Downloading...")
+        self.status_label.setText(f"Downloading ({len(self._workers)} active)...")
 
-    @Slot(dict)
-    def _on_progress(self, payload: dict) -> None:
+    @Slot(str, dict)
+    def _on_progress(self, item_id: str, payload: dict) -> None:
         status = payload.get("status")
         percent = payload.get("percent")
         title = payload.get("title") or ""
         if isinstance(percent, (int, float)):
-            self.progress_bar.setValue(int(max(0, min(100, round(percent)))))
-
-        item_id = self._current_item_id
-        if item_id is not None:
-            if isinstance(percent, (int, float)):
-                self._queue.update_progress(item_id, float(percent), title)
-            elif title:
-                item = self._queue.find(item_id)
-                if item is not None:
-                    item.title = title
-            self._update_queue_row(item_id)
+            self._queue.update_progress(item_id, float(percent), title)
+        elif title:
+            item = self._queue.find(item_id)
+            if item is not None:
+                item.title = title
+        self._update_queue_row(item_id)
+        self._update_aggregate_progress()
 
         if status == "downloading":
             pct_s = f"{percent:.1f}%" if isinstance(percent, (int, float)) else "..."
@@ -1258,18 +1255,27 @@ class MainWindow(QMainWindow):
             n_entries = payload.get("n_entries")
             item_s = f" [item {playlist_index}/{n_entries}]" if playlist_index and n_entries else ""
             name = f" — {title}" if title else ""
-            self.status_label.setText(f"Downloading{item_s} {pct_s} ({speed_s}, ETA {eta_s}){name}")
+            active = f"[{len(self._workers)} active] " if len(self._workers) > 1 else ""
+            self.status_label.setText(f"{active}Downloading{item_s} {pct_s} ({speed_s}, ETA {eta_s}){name}")
         elif status == "finished":
             self.status_label.setText("Download finished. Processing...")
 
-    @Slot(str)
-    def _on_file_saved(self, path: str) -> None:
+    def _update_aggregate_progress(self) -> None:
+        active = [self._queue.find(i) for i in self._workers]
+        items = [i for i in active if i is not None]
+        if not items:
+            return
+        avg = sum(i.progress for i in items) / len(items)
+        self.progress_bar.setValue(int(max(0, min(100, round(avg)))))
+
+    @Slot(str, str)
+    def _on_file_saved(self, item_id: str, path: str) -> None:
         if any(e.path == path for e in self._history.entries):
             return
         title = Path(path).stem
         url = ""
         mode = "video"
-        item = self._queue.find(self._current_item_id) if self._current_item_id else None
+        item = self._queue.find(item_id)
         if item is not None:
             url = item.url
             mode = str(item.options.get("mode") or "video")
@@ -1277,47 +1283,52 @@ class MainWindow(QMainWindow):
         self._history.add(HistoryEntry(title=title, path=path, url=url, mode=mode))
         self._refresh_history_table()
 
-    @Slot(dict)
-    def _on_finished(self, result: dict) -> None:
+    @Slot(str, dict)
+    def _on_item_finished(self, item_id: str, result: dict) -> None:
         status = result.get("status")
-        item_id = self._current_item_id
-        self._current_item_id = None
-
-        if item_id is not None:
-            if status == "success":
-                self._queue.mark_done(item_id)
-            elif status == "cancelled":
-                self._queue.mark_cancelled(item_id)
-            else:
-                self._queue.mark_error(item_id, str(result.get("error") or "Unknown error"))
-            self._queue.save()
-            self._refresh_queue_table()
-
         if status == "success":
-            self.progress_bar.setValue(100)
-            self.status_label.setText("Done.")
-            self._append_log("Completed successfully.")
+            self._queue.mark_done(item_id)
         elif status == "cancelled":
-            self.status_label.setText("Cancelled.")
-            self._append_log("Cancelled.")
+            self._queue.mark_cancelled(item_id)
         else:
-            err = result.get("error") or "Unknown error"
-            self.status_label.setText("Error.")
-            self._append_log(f"Error: {err}")
+            self._queue.mark_error(item_id, str(result.get("error") or "Unknown error"))
+        self._queue.save()
+        self._refresh_queue_table()
 
-    @Slot()
-    def _cleanup_thread(self) -> None:
-        if self._worker is not None:
-            self._worker.deleteLater()
-        if self._thread is not None:
-            self._thread.deleteLater()
-        self._worker = None
-        self._thread = None
+        item = self._queue.find(item_id)
+        label = (item.title or item.url) if item else item_id
+        if status == "success":
+            self._append_log(f"Completed: {label}")
+        elif status == "cancelled":
+            self._append_log(f"Cancelled: {label}")
+        else:
+            self._append_log(f"Error ({label}): {result.get('error') or 'Unknown error'}")
+
+    def _on_worker_thread_finished(self, item_id: str, thread: QThread, worker: DownloadWorker) -> None:
+        self._workers.pop(item_id, None)
+        worker.deleteLater()
+        thread.deleteLater()
         self._refresh_ffmpeg_status()
+        self._update_aggregate_progress()
         if self._queue_running:
-            self._start_next_item()
+            self._fill_worker_slots()
         else:
             self._update_queue_buttons()
+            if not self._workers:
+                self.status_label.setText("Stopped.")
+
+    def _on_queue_idle(self) -> None:
+        self.progress_bar.setValue(100)
+        done = sum(1 for i in self._queue.items if i.status == STATUS_DONE)
+        errors = sum(1 for i in self._queue.items if i.status == STATUS_ERROR)
+        cancelled = sum(1 for i in self._queue.items if i.status == STATUS_CANCELLED)
+        self.status_label.setText(f"Queue finished – {done} done, {errors} failed, {cancelled} cancelled.")
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Queue finished",
+                f"{errors} item(s) failed. See the queue status and log for details.",
+            )
 
     # ================================================================= presets
     def _refresh_presets_combo(self, select: str | None = None) -> None:
@@ -1549,14 +1560,14 @@ class MainWindow(QMainWindow):
     # =================================================================== close
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self._queue_running = False
-        if self._worker is not None:
+        for thread, worker in list(self._workers.values()):
             try:
-                self._worker.cancel()
+                worker.cancel()
             except Exception:
                 pass
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(1500)
+            if thread.isRunning():
+                thread.quit()
+                thread.wait(1500)
         if self._probe_thread is not None and self._probe_thread.isRunning():
             self._probe_thread.quit()
             self._probe_thread.wait(10000)
